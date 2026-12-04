@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Galactic 4X</title>
+    <style>
+        html, body, canvas {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            position: absolute;
+            background: #080a14;
+            z-index: 0;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="glcanvas" tabindex="1"></canvas>
+    <!-- Minified und statisch gehostete Version des macroquad-Web-Glue
+         (https://github.com/not-fl3/macroquad/blob/master/js/mq_js_bundle.js,
+         vendoriert in dieser Datei). -->
+    <script src="mq_js_bundle.js"></script>
+    <script>load("galactic-4x.wasm");</script>
+</body>
+</html>
