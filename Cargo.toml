@@ -1,0 +1,31 @@
+[package]
+name = "galactic-4x"
+version = "0.1.0"
+edition = "2021"
+description = "MoO2-inspirierter 4X-Weltraumstrategie-Prototyp (WASM-faehig)"
+license = "MIT"
+
+# Die Spiellogik liegt in der Lib (testbar); der Binary-Einstieg
+# (src/main.rs) ruft nur run() auf. Für das Browser-Deployment wird der
+# Binary-WASM gebaut (siehe README).
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+# Prozedurale Grafik, 2D-UI, WASM-kompatibel
+macroquad = "0.4"
+
+# Zufallszahlen: game-eigener SmallRng-Wrapper (src/rng.rs) ohne
+# getrandom/wasm-bindgen, damit das Spiel ohne externe JS-Glue auf dem
+# Web-Target lauffähig ist.
+rand = { version = "0.10", default-features = false }
+
+# Wanduhr-Zeit (Date.now() auf Web, SystemTime auf Native) für den Seed.
+miniquad = "0.4"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

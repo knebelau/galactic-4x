@@ -1,0 +1,1718 @@
+//! Galactic 4X – MoO2-inspirierter 4X-Weltraumstrategie-Prototyp.
+//!
+//! Diese Lib enthält die gesamte Spiellogik (Zustand, Zeichnen, Klicks).
+//! Der dünne Binary-Einstieg in `main.rs` ruft nur `run()` auf.
+
+pub mod combat;
+pub mod galaxy;
+pub mod models;
+pub mod rng;
+pub mod ui;
+
+use combat::{CombatResult, CombatShip, CombatState, GRID_H, GRID_W};
+use galaxy::Galaxy;
+use macroquad::prelude::*;
+use models::*;
+use ui::{
+    draw_bar, draw_button, draw_circle_button, draw_centered_text, draw_kv_row, draw_panel,
+    draw_section_header, Button,
+};
+
+const TOP_BAR_H: f32 = 46.0;
+const RIGHT_PANEL_W: f32 = 330.0;
+const MAP_PADDING: f32 = 46.0;
+const SYSTEM_CLICK_RADIUS: f32 = 24.0;
+const STAR_RADIUS: f32 = 9.0;
+const STAR_GLOW_RADIUS: f32 = 17.0;
+const COMBAT_TILE: f32 = 56.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Screen {
+    Galaxy,
+    TechTree,
+    Combat,
+}
+
+/// Endzustand des Spiels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GameOutcome {
+    Victory,
+    Defeat,
+}
+
+pub async fn run() {
+    // Seed pro Session (variiert das Galaxie-Layout und die Kollisions-Rollen).
+    // miniquad::date::now() liefert Date.now()/1000 auf Web und SystemTime auf Native.
+    let seed = (miniquad::date::now() * 1_000_000.0) as u64;
+    rng::init(seed);
+
+    let mut game = GameState::new();
+    loop {
+        let (mx, my) = mouse_position();
+
+        if is_mouse_button_pressed(MouseButton::Left) {
+            handle_click(&mut game, mx, my);
+        }
+        if is_key_pressed(KeyCode::Escape) {
+            match game.screen {
+                Screen::TechTree => game.screen = Screen::Galaxy,
+                Screen::Combat => {}
+                Screen::Galaxy => {
+                    game.selected_fleet = None;
+                    game.colony_open = false;
+                    game.selected_system = None;
+                }
+            }
+        }
+        if is_key_pressed(KeyCode::R) {
+            game = GameState::new();
+        }
+
+        // KI handelt sofort, solange die aktuelle Schiff-Position KI ist
+        while game.screen == Screen::Combat && !game.combat.is_over() {
+            let is_ai = game
+                .combat
+                .current_ship()
+                .map(|s| s.faction == Faction::Ai)
+                .unwrap_or(false);
+            if !is_ai {
+                break;
+            }
+            ai_action(&mut game);
+        }
+
+        draw(&game, mx, my);
+        next_frame().await
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Spielzustand
+// ---------------------------------------------------------------------------
+
+struct GameState {
+    galaxy: Galaxy,
+    fleets: Vec<Fleet>,
+    colonies: Vec<Colony>,
+    selected_system: Option<usize>,
+    selected_fleet: Option<u32>,
+    colony_open: bool,
+    turn: u32,
+    credits: i64,
+    rp: i64,
+    log: Vec<String>,
+    combat: CombatState,
+    background_stars: Vec<(f32, f32, f32)>,
+    screen: Screen,
+    tech: TechState,
+    outcome: Option<GameOutcome>,
+}
+
+impl GameState {
+    fn new() -> Self {
+        let galaxy = Galaxy::generate();
+        let player_start = galaxy.player_start();
+        let ai_start = galaxy.ai_start();
+
+        let player_fleet = Fleet::docked(
+            1,
+            Faction::Player,
+            player_start,
+            vec![
+                Ship::new(ShipKind::Zerstoerer),
+                Ship::new(ShipKind::Scout),
+                Ship::new(ShipKind::Kolonieschiff),
+            ],
+        );
+        let ai_fleet = Fleet::docked(
+            2,
+            Faction::Ai,
+            ai_start,
+            vec![Ship::new(ShipKind::Zerstoerer), Ship::new(ShipKind::Zerstoerer)],
+        );
+
+        let planet_count = galaxy.systems[player_start].planets.len();
+        let colony = Colony::new(player_start, planet_count);
+
+        let mut log = Vec::new();
+        log.push("Neue Galaxie generiert.".to_string());
+        log.push(format!("Spielerstarthafen: {}", galaxy.systems[player_start].name));
+
+        let mut background_stars = Vec::new();
+        for _ in 0..160 {
+            background_stars.push((
+                rng::random_range(0.0..1.0),
+                rng::random_range(0.0..1.0),
+                rng::random_range(0.5..2.2),
+            ));
+        }
+
+        GameState {
+            galaxy,
+            fleets: vec![player_fleet, ai_fleet],
+            colonies: vec![colony],
+            selected_system: None,
+            selected_fleet: None,
+            colony_open: false,
+            turn: 1,
+            credits: 150,
+            rp: 50,
+            log,
+            combat: CombatState::new(),
+            background_stars,
+            screen: Screen::Galaxy,
+            tech: TechState::default(),
+            outcome: None,
+        }
+    }
+
+    fn map_rect(&self) -> (f32, f32, f32, f32) {
+        (
+            0.0,
+            TOP_BAR_H,
+            screen_width() - RIGHT_PANEL_W,
+            screen_height() - TOP_BAR_H,
+        )
+    }
+
+    fn system_pos(&self, system: &StarSystem) -> (f32, f32) {
+        let (mx, my, mw, mh) = self.map_rect();
+        let x = mx + MAP_PADDING + system.nx * (mw - 2.0 * MAP_PADDING);
+        let y = my + MAP_PADDING + system.ny * (mh - 2.0 * MAP_PADDING);
+        (x, y)
+    }
+
+    fn fleet_pos(&self, nx: f32, ny: f32) -> (f32, f32) {
+        let (mx, my, mw, mh) = self.map_rect();
+        (
+            mx + MAP_PADDING + nx * (mw - 2.0 * MAP_PADDING),
+            my + MAP_PADDING + ny * (mh - 2.0 * MAP_PADDING),
+        )
+    }
+
+    fn total_income(&self) -> (i64, i64) {
+        let mut credits = 0;
+        let mut rp = 0;
+        for colony in &self.colonies {
+            credits += colony.credits_per_turn(self.tech.industrie);
+            rp += colony.rp_per_turn();
+        }
+        (credits, rp)
+    }
+
+    fn next_fleet_id(&self) -> u32 {
+        self.fleets.iter().map(|f| f.id).max().unwrap_or(0) + 1
+    }
+
+    /// Prüft Sieg/Niederlage anhand der System-Verteilung.
+    fn check_outcome(&mut self) {
+        if self.outcome.is_some() {
+            return;
+        }
+        let player_systems = self
+            .galaxy
+            .systems
+            .iter()
+            .filter(|s| s.owner == Some(Faction::Player))
+            .count();
+        let ai_systems = self
+            .galaxy
+            .systems
+            .iter()
+            .filter(|s| s.owner == Some(Faction::Ai))
+            .count();
+        if player_systems == 0 {
+            self.outcome = Some(GameOutcome::Defeat);
+            self.log.push("Niederlage – alle Systeme verloren!".to_string());
+        } else if ai_systems == 0 {
+            self.outcome = Some(GameOutcome::Victory);
+            self.log.push("Sieg – alle KI-Systeme erobert!".to_string());
+        }
+        self.trim_log();
+    }
+
+    fn trim_log(&mut self) {
+        if self.log.len() > 12 {
+            self.log.drain(0..self.log.len() - 12);
+        }
+    }
+
+    // ── Runde beenden ────────────────────────────────────────────────────
+
+    fn end_turn(&mut self) {
+        // 1. Einkommen
+        let (inc_c, inc_r) = self.total_income();
+        self.credits += inc_c;
+        self.rp += inc_r;
+
+        // 2. Kolonien verarbeiten (Wachstum + Bau-Warteschlange)
+        self.process_colonies();
+
+        // 3. Flotten bewegen
+        let mut arrivals: Vec<(u32, Faction, usize)> = Vec::new();
+        for fleet in &mut self.fleets {
+            if !fleet.in_transit() {
+                continue;
+            }
+            fleet.turns_left = fleet.turns_left.saturating_sub(1);
+            if fleet.turns_left == 0 {
+                if let Some(target_id) = fleet.target_id.take() {
+                    fleet.system_id = Some(target_id);
+                    fleet.origin_id = target_id;
+                    arrivals.push((fleet.id, fleet.owner, target_id));
+                }
+            }
+        }
+
+        // 4. Ankünfte verarbeiten
+        for (fleet_id, owner, target_id) in arrivals {
+            if self.process_arrival(fleet_id, owner, target_id) {
+                self.turn += 1;
+                self.check_outcome();
+                self.trim_log();
+                return;
+            }
+        }
+
+        // 5. KI-Zug
+        self.ai_turn();
+
+        self.turn += 1;
+        self.check_outcome();
+        self.trim_log();
+    }
+
+    fn process_colonies(&mut self) {
+        let mut applied: Vec<(usize, BuildItem)> = Vec::new();
+        for i in 0..self.colonies.len() {
+            let colony = &mut self.colonies[i];
+            // Bevölkerungswachstum (Nahrung >= 2)
+            if colony.farming >= 2 && colony.population < 12 {
+                colony.population += 1;
+                colony.farming += 1;
+            }
+            // Bau-Warteschlange
+            if !colony.queue.is_empty() {
+                let cost = colony.queue[0].item.cost();
+                if self.credits >= cost {
+                    colony.queue[0].turns_left -= 1;
+                    if colony.queue[0].turns_left == 0 {
+                        let item = colony.queue.remove(0).item;
+                        self.credits -= cost;
+                        applied.push((i, item));
+                    }
+                }
+            }
+        }
+        for (i, item) in applied {
+            self.apply_build_item(i, item);
+        }
+    }
+
+    fn apply_build_item(&mut self, colony_idx: usize, item: BuildItem) {
+        let system_id = self.colonies[colony_idx].system_id;
+        let system_name = self.galaxy.systems[system_id].name.clone();
+        match item {
+            BuildItem::Building(kind) => {
+                self.colonies[colony_idx].buildings.push(kind);
+                self.log.push(format!("{} errichtet in {}", kind.label(), system_name));
+            }
+            BuildItem::Ship(kind) => {
+                let fleet_id = self
+                    .fleets
+                    .iter()
+                    .find(|f| f.owner == Faction::Player && f.system_id == Some(system_id))
+                    .map(|f| f.id);
+                if let Some(fid) = fleet_id {
+                    if let Some(fleet) = self.fleets.iter_mut().find(|f| f.id == fid) {
+                        fleet.ships.push(Ship::new(kind));
+                    }
+                } else {
+                    let id = self.next_fleet_id();
+                    let fleet = Fleet::docked(id, Faction::Player, system_id, vec![Ship::new(kind)]);
+                    self.fleets.push(fleet);
+                }
+                self.log.push(format!("{} gebaut in {}", kind.label(), system_name));
+            }
+        }
+    }
+
+    /// Verarbeitet eine Flottenankunft. Gibt true zurück, wenn ein Kampf ausgelöst wurde.
+    fn process_arrival(&mut self, fleet_id: u32, owner: Faction, target_id: usize) -> bool {
+        let target_name = self.galaxy.systems[target_id].name.clone();
+        let target_owner = self.galaxy.systems[target_id].owner;
+        if target_owner == Some(owner) {
+            self.log.push(format!("{}-Flotte erreicht {}", owner.label(), target_name));
+            return false;
+        }
+        // Invasion!
+        let defender_id = target_owner.and_then(|def_owner| {
+            self.fleets
+                .iter()
+                .find(|f| f.owner == def_owner && f.system_id == Some(target_id))
+                .map(|f| f.id)
+        });
+        if let Some(def_id) = defender_id {
+            let arriving = self.fleets.iter().find(|f| f.id == fleet_id).cloned();
+            let defending = self.fleets.iter().find(|f| f.id == def_id).cloned();
+            if let (Some(a), Some(d)) = (arriving, defending) {
+                self.combat.activate(target_id, &a, &d);
+                self.screen = Screen::Combat;
+                self.log.push(format!("Kampf ausgelöst in {}", target_name));
+                return true;
+            }
+        }
+        // Kein Verteidiger -> System erobern
+        self.galaxy.systems[target_id].owner = Some(owner);
+        if owner == Faction::Player {
+            let planet_count = self.galaxy.systems[target_id].planets.len();
+            if !self.colonies.iter().any(|c| c.system_id == target_id) {
+                self.colonies.push(Colony::new(target_id, planet_count));
+            }
+            self.log.push(format!("System {} erobert!", target_name));
+        } else {
+            self.colonies.retain(|c| c.system_id != target_id);
+            self.log.push(format!("System {} verloren!", target_name));
+        }
+        false
+    }
+
+    fn ai_turn(&mut self) {
+        let ai_fleets: Vec<u32> = self
+            .fleets
+            .iter()
+            .filter(|f| f.owner == Faction::Ai && !f.in_transit())
+            .map(|f| f.id)
+            .collect();
+        for fid in ai_fleets {
+            let origin = self
+                .fleets
+                .iter()
+                .find(|f| f.id == fid)
+                .map(|f| f.system_id.unwrap_or(f.origin_id));
+            let Some(origin) = origin else { continue };
+            let player_systems: Vec<usize> = self
+                .galaxy
+                .systems
+                .iter()
+                .filter(|s| s.owner == Some(Faction::Player))
+                .map(|s| s.id)
+                .collect();
+            if player_systems.is_empty() {
+                continue;
+            }
+            let nearest = player_systems.iter().copied().min_by(|&a, &b| {
+                self.galaxy
+                    .distance(origin, a)
+                    .partial_cmp(&self.galaxy.distance(origin, b))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
+            if let Some(target) = nearest {
+                let dist = self.galaxy.distance(origin, target);
+                if dist > 0.25 {
+                    self.send_fleet(fid, target, 0);
+                }
+            }
+        }
+    }
+
+    fn send_fleet(&mut self, fleet_id: u32, target_id: usize, drive_level: u8) {
+        let (origin, in_transit) = {
+            let Some(fleet) = self.fleets.iter().find(|f| f.id == fleet_id) else {
+                return;
+            };
+            (fleet.system_id.unwrap_or(fleet.origin_id), fleet.in_transit())
+        };
+        if in_transit {
+            self.log.push("Flotte bereits unterwegs".to_string());
+            return;
+        }
+        if origin == target_id {
+            return;
+        }
+        let dist = self.galaxy.distance(origin, target_id);
+        let base_turns = (dist * 3.0).ceil().max(1.0) as u32;
+        let turns = base_turns.saturating_sub(drive_level as u32).max(1).min(3);
+        if let Some(fleet) = self.fleets.iter_mut().find(|f| f.id == fleet_id) {
+            fleet.origin_id = origin;
+            fleet.target_id = Some(target_id);
+            fleet.system_id = None;
+            fleet.turns_left = turns;
+            fleet.total_turns = turns;
+        }
+        let target_name = self.galaxy.systems[target_id].name.clone();
+        self.log.push(format!(
+            "Flotte #{} fährt nach {} ({} Runden)",
+            fleet_id, target_name, turns
+        ));
+    }
+
+    fn purchase_tech(&mut self, id: TechId) {
+        let category = id.category();
+        let level = id.level();
+        let current = self.tech.level(category);
+        if current >= level {
+            self.log.push("Bereits erforscht".to_string());
+            return;
+        }
+        if current < level - 1 {
+            self.log.push("Vorausbedingung nicht erfüllt".to_string());
+            return;
+        }
+        let cost = id.cost();
+        if self.rp < cost {
+            self.log.push("Nicht genügend RP".to_string());
+            return;
+        }
+        self.rp -= cost;
+        self.tech.set_level(category, current + 1);
+        self.log.push(format!("Technologie erforscht: {}", id.name()));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Kolonie-Panel: Layout (geteilt zwischen Zeichnen und Klicks)
+// ---------------------------------------------------------------------------
+
+struct ColonyPanelLayout {
+    cx: f32,
+    cw: f32,
+    y0: f32,
+    dist_row_y: [f32; 3],
+    minus: [(f32, f32); 3],
+    plus: [(f32, f32); 3],
+    income_y: f32,
+    queue_y: f32,
+    queue_start_y: f32,
+    build_header_y: f32,
+    build_rects: Vec<(f32, f32, f32, f32, BuildItem)>,
+    close: Button,
+}
+
+fn colony_panel_layout(game: &GameState) -> Option<ColonyPanelLayout> {
+    let sys_id = game.selected_system?;
+    let system = game.galaxy.systems.get(sys_id)?;
+    if system.owner != Some(Faction::Player) {
+        return None;
+    }
+    if !game.colonies.iter().any(|c| c.system_id == sys_id) {
+        return None;
+    }
+    let sw = screen_width();
+    let panel_x = sw - RIGHT_PANEL_W;
+    let cx = panel_x + 14.0;
+    let cw = RIGHT_PANEL_W - 28.0;
+    let y0 = TOP_BAR_H + 10.0;
+
+    let mut dist_row_y = [0.0; 3];
+    let mut minus = [(0.0, 0.0); 3];
+    let mut plus = [(0.0, 0.0); 3];
+    for field in 0..3 {
+        let row_y = y0 + 58.0 + field as f32 * 30.0;
+        dist_row_y[field] = row_y;
+        minus[field] = (cx + cw - 64.0, row_y + 13.0);
+        plus[field] = (cx + cw - 26.0, row_y + 13.0);
+    }
+
+    let income_y = y0 + 152.0;
+    let queue_y = y0 + 196.0;
+    let queue_start_y = y0 + 224.0;
+    let build_header_y = y0 + 350.0;
+    let build_start_y = y0 + 378.0;
+    let items = vec![
+        BuildItem::Building(BuildingKind::Fabrik),
+        BuildItem::Building(BuildingKind::Forschungslabor),
+        BuildItem::Ship(ShipKind::Scout),
+        BuildItem::Ship(ShipKind::Kolonieschiff),
+        BuildItem::Ship(ShipKind::Zerstoerer),
+    ];
+    let mut build_rects = Vec::new();
+    for (i, item) in items.into_iter().enumerate() {
+        build_rects.push((cx, build_start_y + i as f32 * 30.0, cw, 26.0, item));
+    }
+    let close = Button::new(cx, build_start_y + 5.0 * 30.0 + 8.0, cw, 30.0, "Schließen");
+
+    Some(ColonyPanelLayout {
+        cx,
+        cw,
+        y0,
+        dist_row_y,
+        minus,
+        plus,
+        income_y,
+        queue_y,
+        queue_start_y,
+        build_header_y,
+        build_rects,
+        close,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Klicks
+// ---------------------------------------------------------------------------
+
+fn fleet_at(game: &GameState, mx: f32, my: f32) -> Option<u32> {
+    for fleet in &game.fleets {
+        if let Some((nx, ny)) = fleet.normalized_pos(&game.galaxy.systems) {
+            let (fx, fy) = game.fleet_pos(nx, ny);
+            let dx = mx - fx;
+            let dy = my - fy;
+            if dx * dx + dy * dy <= 14.0 * 14.0 {
+                return Some(fleet.id);
+            }
+        }
+    }
+    None
+}
+
+fn system_at(game: &GameState, mx: f32, my: f32) -> Option<usize> {
+    for system in &game.galaxy.systems {
+        let (sx, sy) = game.system_pos(system);
+        let dx = mx - sx;
+        let dy = my - sy;
+        if dx * dx + dy * dy <= SYSTEM_CLICK_RADIUS * SYSTEM_CLICK_RADIUS {
+            return Some(system.id);
+        }
+    }
+    None
+}
+
+fn handle_click(game: &mut GameState, mx: f32, my: f32) {
+    // Endzustand: nur Neustart-Button akzeptieren
+    if let Some(outcome) = game.outcome {
+        let sw = screen_width();
+        let sh = screen_height();
+        let btn = Button::new(sw / 2.0 - 110.0, sh / 2.0 + 20.0, 220.0, 44.0, "Neues Spiel");
+        if btn.contains(mx, my) {
+            *game = GameState::new();
+        }
+        let _ = outcome;
+        return;
+    }
+
+    match game.screen {
+        Screen::TechTree => {
+            tech_tree_click(game, mx, my);
+            return;
+        }
+        Screen::Combat => {
+            combat_click(game, mx, my);
+            return;
+        }
+        Screen::Galaxy => {}
+    }
+
+    let sw = screen_width();
+
+    // Top-Bar-Button: Technologie
+    let tech_btn = Button::new(sw - 160.0, 7.0, 150.0, 32.0, "Technologie");
+    if tech_btn.contains(mx, my) {
+        game.screen = Screen::TechTree;
+        return;
+    }
+
+    // Runde beenden
+    let (_, my_, mw, mh) = game.map_rect();
+    let end_btn = Button::new(mw - 190.0, my_ + mh - 54.0, 170.0, 40.0, "Runde beenden");
+    if end_btn.contains(mx, my) {
+        game.end_turn();
+        return;
+    }
+
+    // Kolonie-Panel
+    let panel_x = sw - RIGHT_PANEL_W;
+    if game.colony_open && mx >= panel_x {
+        colony_panel_click(game, mx, my);
+        return;
+    }
+
+    // Flotte anklicken
+    if let Some(fid) = fleet_at(game, mx, my) {
+        let owner = game.fleets.iter().find(|f| f.id == fid).map(|f| f.owner);
+        if owner == Some(Faction::Player) {
+            game.selected_fleet = Some(fid);
+        } else {
+            game.selected_fleet = None;
+        }
+        return;
+    }
+
+    // System anklicken
+    if let Some(sys_id) = system_at(game, mx, my) {
+        if let Some(fid) = game.selected_fleet {
+            let drive = game.tech.antrieb;
+            game.send_fleet(fid, sys_id, drive);
+            game.selected_fleet = None;
+            game.colony_open = false;
+            return;
+        }
+        game.selected_system = Some(sys_id);
+        let owner = game.galaxy.systems[sys_id].owner;
+        game.colony_open = owner == Some(Faction::Player);
+        return;
+    }
+
+    // Leere Fläche
+    game.selected_fleet = None;
+    game.colony_open = false;
+}
+
+fn colony_adjust(game: &mut GameState, field: usize, delta: i32) {
+    let Some(sys_id) = game.selected_system else { return };
+    let Some(idx) = game.colonies.iter().position(|c| c.system_id == sys_id) else {
+        return;
+    };
+    {
+        let colony = &mut game.colonies[idx];
+        match field {
+            0 => colony.farming += delta,
+            1 => colony.production += delta,
+            2 => colony.science += delta,
+            _ => return,
+        }
+        colony.farming = colony.farming.max(0);
+        colony.production = colony.production.max(0);
+        colony.science = colony.science.max(0);
+
+        if delta > 0 {
+            // Verschiebe 1 Bevölkerung von dem größten anderen Feld
+            while colony.total_alloc() > colony.population {
+                let mut fields = [
+                    (0usize, colony.farming),
+                    (1, colony.production),
+                    (2, colony.science),
+                ];
+                fields.sort_by(|a, b| b.1.cmp(&a.1));
+                let Some(&(fidx, _)) = fields.iter().find(|(i, _)| *i != field) else {
+                    break;
+                };
+                match fidx {
+                    0 => colony.farming -= 1,
+                    1 => colony.production -= 1,
+                    2 => colony.science -= 1,
+                    _ => break,
+                }
+            }
+        }
+    }
+}
+
+fn colony_add_build(game: &mut GameState, item: BuildItem) {
+    let Some(sys_id) = game.selected_system else { return };
+    let Some(idx) = game.colonies.iter().position(|c| c.system_id == sys_id) else {
+        return;
+    };
+    let colony = &mut game.colonies[idx];
+    if colony.add_to_queue(item.clone()) {
+        game.log.push(format!("{} in Warteschlange", item.label()));
+    } else {
+        game.log.push("Warteschlange voll oder bereits erbaut".to_string());
+    }
+    game.trim_log();
+}
+
+fn colony_panel_click(game: &mut GameState, mx: f32, my: f32) {
+    let Some(layout) = colony_panel_layout(game) else { return };
+
+    // Schließen
+    if layout.close.contains(mx, my) {
+        game.colony_open = false;
+        return;
+    }
+
+    // +/- Buttons
+    for field in 0..3 {
+        let (mx_, my_) = layout.minus[field];
+        if (mx - mx_).powi(2) + (my - my_).powi(2) <= 100.0 {
+            colony_adjust(game, field, -1);
+            return;
+        }
+        let (px_, py_) = layout.plus[field];
+        if (mx - px_).powi(2) + (my - py_).powi(2) <= 100.0 {
+            colony_adjust(game, field, 1);
+            return;
+        }
+    }
+
+    // Bau-Buttons
+    for (bx, by, bw, bh, item) in &layout.build_rects {
+        if mx >= *bx && mx <= *bx + *bw && my >= *by && my <= *by + *bh {
+            colony_add_build(game, item.clone());
+            return;
+        }
+    }
+}
+
+// ── Technologie-Baum ─────────────────────────────────────────────────────
+
+fn tech_categories() -> [TechCategory; 3] {
+    [
+        TechCategory::Antrieb,
+        TechCategory::Waffen,
+        TechCategory::Industrie,
+    ]
+}
+
+fn tech_id_for(category: TechCategory, stage: u8) -> TechId {
+    match (category, stage) {
+        (TechCategory::Antrieb, 1) => TechId::AntriebStufe1,
+        (TechCategory::Antrieb, 2) => TechId::AntriebStufe2,
+        (TechCategory::Waffen, 1) => TechId::WaffenStufe1,
+        (TechCategory::Waffen, 2) => TechId::WaffenStufe2,
+        (TechCategory::Industrie, 1) => TechId::IndustrieStufe1,
+        (TechCategory::Industrie, 2) => TechId::IndustrieStufe2,
+        _ => TechId::AntriebStufe1,
+    }
+}
+
+fn tech_tree_rects(sw: f32) -> Vec<(TechId, f32, f32, f32, f32)> {
+    let categories = tech_categories();
+    let col_w = (sw - 60.0) / 3.0;
+    let mut out = Vec::new();
+    for (i, cat) in categories.iter().enumerate() {
+        let cx = 30.0 + i as f32 * col_w;
+        let cy = 70.0;
+        for stage in 1..=2u8 {
+            let by = cy + 52.0 + (stage - 1) as f32 * 96.0;
+            out.push((tech_id_for(*cat, stage), cx + 4.0, by, col_w - 20.0, 86.0));
+        }
+    }
+    out
+}
+
+fn tech_tree_click(game: &mut GameState, mx: f32, my: f32) {
+    let sw = screen_width();
+    let close = Button::new(sw - 120.0, 10.0, 100.0, 32.0, "Schließen");
+    if close.contains(mx, my) {
+        game.screen = Screen::Galaxy;
+        return;
+    }
+    for (tech_id, bx, by, bw, bh) in tech_tree_rects(sw) {
+        if mx >= bx && mx <= bx + bw && my >= by && my <= by + bh {
+            game.purchase_tech(tech_id);
+            return;
+        }
+    }
+}
+
+// ── Kampf ────────────────────────────────────────────────────────────────
+
+fn combat_click(game: &mut GameState, mx: f32, my: f32) {
+    let sw = screen_width();
+    let sh = screen_height();
+
+    if game.combat.is_over() {
+        let btn = Button::new(sw / 2.0 - 110.0, sh / 2.0 + 20.0, 220.0, 44.0, "Zurück zur Galaxie");
+        if btn.contains(mx, my) {
+            finish_combat(game);
+        }
+        return;
+    }
+
+    let btn = Button::new(sw - 200.0, sh - 60.0, 180.0, 42.0, "Ende Runde");
+    if btn.contains(mx, my) {
+        game.combat.end_turn();
+        return;
+    }
+
+    let grid_w = GRID_W as f32 * COMBAT_TILE;
+    let grid_h = GRID_H as f32 * COMBAT_TILE;
+    let gx = (sw - grid_w) / 2.0;
+    let gy = 60.0;
+    if mx >= gx && mx < gx + grid_w && my >= gy && my < gy + grid_h {
+        let tx = ((mx - gx) / COMBAT_TILE) as u32;
+        let ty = ((my - gy) / COMBAT_TILE) as u32;
+        if game.combat.current_is_player() {
+            let target_idx = game
+                .combat
+                .ships
+                .iter()
+                .position(|s| s.alive() && s.x == tx && s.y == ty);
+            if let Some(ti) = target_idx {
+                if game.combat.targetable_ships().contains(&ti) {
+                    game.combat.fire_at(ti, game.tech.waffen);
+                    game.combat.end_turn();
+                    return;
+                }
+            }
+            if game.combat.move_current(tx, ty) {
+                game.combat.end_turn();
+                return;
+            }
+        }
+    }
+}
+
+fn ai_action(game: &mut GameState) {
+    if game.combat.is_over() {
+        return;
+    }
+    let Some(idx) = game.combat.current_ship_idx() else { return };
+    let ship_x = game.combat.ships[idx].x;
+    let ship_y = game.combat.ships[idx].y;
+
+    let targets = game.combat.targetable_ships();
+    if !targets.is_empty() {
+        let target = targets
+            .iter()
+            .copied()
+            .min_by_key(|&t| game.combat.ships[t].hull + game.combat.ships[t].shields)
+            .unwrap();
+        game.combat.fire_at(target, 0);
+        game.combat.end_turn();
+        return;
+    }
+
+    let player_ships: Vec<(u32, u32)> = game
+        .combat
+        .ships
+        .iter()
+        .filter(|s| s.alive() && s.faction == Faction::Player)
+        .map(|s| (s.x, s.y))
+        .collect();
+    if player_ships.is_empty() {
+        game.combat.end_turn();
+        return;
+    }
+    let mut best: Option<(u32, u32)> = None;
+    let mut best_dist = u32::MAX;
+    for (tx, ty) in game.combat.reachable_tiles() {
+        let d = player_ships
+            .iter()
+            .map(|(px, py)| {
+                (tx as i32 - *px as i32).unsigned_abs() + (ty as i32 - *py as i32).unsigned_abs()
+            })
+            .min()
+            .unwrap_or(u32::MAX);
+        if d < best_dist {
+            best_dist = d;
+            best = Some((tx, ty));
+        }
+    }
+    if let Some((tx, ty)) = best {
+        let _ = (ship_x, ship_y);
+        game.combat.move_current(tx, ty);
+    }
+    game.combat.end_turn();
+}
+
+fn finish_combat(game: &mut GameState) {
+    let Some(result) = game.combat.result else { return };
+    let system_id = game.combat.system_id;
+    let player_fleet_id = game.combat.player_fleet_id;
+    let enemy_fleet_id = game.combat.enemy_fleet_id;
+    let surviving_player: Vec<CombatShip> = game
+        .combat
+        .ships
+        .iter()
+        .filter(|s| s.alive() && s.faction == Faction::Player)
+        .cloned()
+        .collect();
+    let surviving_enemy: Vec<CombatShip> = game
+        .combat
+        .ships
+        .iter()
+        .filter(|s| s.alive() && s.faction == Faction::Ai)
+        .cloned()
+        .collect();
+
+    match result {
+        CombatResult::PlayerWon => {
+            if let Some(sys) = game.galaxy.systems.get_mut(system_id) {
+                sys.owner = Some(Faction::Player);
+            }
+            let planet_count = game.galaxy.systems[system_id].planets.len();
+            if !game.colonies.iter().any(|c| c.system_id == system_id) {
+                game.colonies.push(Colony::new(system_id, planet_count));
+            }
+            game.fleets.retain(|f| f.id != enemy_fleet_id);
+            if let Some(fleet) = game.fleets.iter_mut().find(|f| f.id == player_fleet_id) {
+                fleet.ships = surviving_player
+                    .iter()
+                    .map(|s| Ship {
+                        kind: s.kind,
+                        hull: s.hull,
+                        shields: s.shields,
+                    })
+                    .collect();
+                fleet.system_id = Some(system_id);
+                fleet.origin_id = system_id;
+                fleet.target_id = None;
+                fleet.turns_left = 0;
+            }
+            game.log.push(format!("System {} erobert!", game.galaxy.systems[system_id].name));
+        }
+        CombatResult::PlayerLost => {
+            if let Some(sys) = game.galaxy.systems.get_mut(system_id) {
+                sys.owner = Some(Faction::Ai);
+            }
+            game.colonies.retain(|c| c.system_id != system_id);
+            game.fleets.retain(|f| f.id != player_fleet_id);
+            if let Some(fleet) = game.fleets.iter_mut().find(|f| f.id == enemy_fleet_id) {
+                fleet.ships = surviving_enemy
+                    .iter()
+                    .map(|s| Ship {
+                        kind: s.kind,
+                        hull: s.hull,
+                        shields: s.shields,
+                    })
+                    .collect();
+                fleet.system_id = Some(system_id);
+                fleet.origin_id = system_id;
+                fleet.target_id = None;
+                fleet.turns_left = 0;
+            }
+            game.log.push("System verloren!".to_string());
+        }
+    }
+    game.combat.deactivate();
+    game.screen = Screen::Galaxy;
+    game.selected_fleet = None;
+    game.selected_system = Some(system_id);
+    game.colony_open = result == CombatResult::PlayerWon;
+    game.check_outcome();
+    game.trim_log();
+}
+
+// ---------------------------------------------------------------------------
+// Zeichnen
+// ---------------------------------------------------------------------------
+
+fn draw(game: &GameState, mx: f32, my: f32) {
+    clear_background(Color::new(0.03, 0.04, 0.09, 1.0));
+    draw_background_stars(game);
+    match game.screen {
+        Screen::Galaxy => draw_galaxy(game, mx, my),
+        Screen::TechTree => draw_tech_tree(game, mx, my),
+        Screen::Combat => draw_combat(game, mx, my),
+    }
+    if let Some(outcome) = game.outcome {
+        draw_outcome_overlay(game, outcome, mx, my);
+    }
+}
+
+fn draw_outcome_overlay(game: &GameState, outcome: GameOutcome, mx: f32, my: f32) {
+    let sw = screen_width();
+    let sh = screen_height();
+    draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.0, 0.0, 0.0, 0.72));
+    let (title, color) = match outcome {
+        GameOutcome::Victory => ("SIEG!", Color::new(0.4, 1.0, 0.5, 1.0)),
+        GameOutcome::Defeat => ("NIEDERLAGE", Color::new(1.0, 0.4, 0.3, 1.0)),
+    };
+    draw_centered_text(title, sw / 2.0, sh / 2.0 - 40.0, 46.0, color);
+    let subtitle = match outcome {
+        GameOutcome::Victory => "Alle KI-Systeme sind erobert.",
+        GameOutcome::Defeat => "Alle Spielersysteme sind verloren.",
+    };
+    draw_centered_text(subtitle, sw / 2.0, sh / 2.0 + 4.0, 18.0, WHITE);
+    let btn = Button::new(sw / 2.0 - 110.0, sh / 2.0 + 20.0, 220.0, 44.0, "Neues Spiel");
+    draw_button(&btn, (mx, my));
+    let hint = format!("Runde {}", game.turn);
+    draw_centered_text(
+        &hint,
+        sw / 2.0,
+        sh / 2.0 + 84.0,
+        14.0,
+        Color::new(0.6, 0.7, 0.8, 1.0),
+    );
+}
+
+fn draw_background_stars(game: &GameState) {
+    let sw = screen_width();
+    let sh = screen_height();
+    for (nx, ny, r) in &game.background_stars {
+        let x = nx * sw;
+        let y = ny * sh;
+        draw_circle(x, y, *r, Color::new(0.9, 0.95, 1.0, 0.5));
+    }
+}
+
+fn draw_galaxy(game: &GameState, mx: f32, my: f32) {
+    let sw = screen_width();
+    let (_, my_, mw, mh) = game.map_rect();
+
+    // Top-Bar
+    draw_rectangle(0.0, 0.0, sw, TOP_BAR_H, Color::new(0.06, 0.09, 0.16, 0.97));
+    draw_rectangle_lines(0.0, TOP_BAR_H - 1.0, sw, 1.0, 1.0, Color::new(0.30, 0.45, 0.65, 0.8));
+    draw_text("GALACTIC 4X", 14.0, 30.0, 18.0, Color::new(0.85, 0.92, 1.00, 1.0));
+    let tech_btn = Button::new(sw - 160.0, 7.0, 150.0, 32.0, "Technologie");
+    draw_button(&tech_btn, (mx, my));
+    draw_text(&format!("Runde {}", game.turn), 250.0, 30.0, 15.0, WHITE);
+    let (inc_c, inc_r) = game.total_income();
+    draw_text(
+        &format!("BC: {} (+{})", game.credits, inc_c),
+        400.0,
+        30.0,
+        15.0,
+        Color::new(1.0, 0.85, 0.45, 1.0),
+    );
+    draw_text(
+        &format!("RP: {} (+{})", game.rp, inc_r),
+        580.0,
+        30.0,
+        15.0,
+        Color::new(0.45, 0.85, 1.00, 1.0),
+    );
+    let player_sys = game
+        .galaxy
+        .systems
+        .iter()
+        .filter(|s| s.owner == Some(Faction::Player))
+        .count();
+    draw_text(
+        &format!("Systeme {}/{}", player_sys, game.galaxy.systems.len()),
+        760.0,
+        30.0,
+        15.0,
+        Color::new(0.75, 0.85, 0.95, 1.0),
+    );
+
+    // Verbindungen
+    for (a, b) in &game.galaxy.connections {
+        let (ax, ay) = game.system_pos(&game.galaxy.systems[*a]);
+        let (bx, by) = game.system_pos(&game.galaxy.systems[*b]);
+        draw_line(ax, ay, bx, by, 1.5, Color::new(0.25, 0.35, 0.55, 0.45));
+    }
+
+    // Systeme
+    for system in &game.galaxy.systems {
+        let (sx, sy) = game.system_pos(system);
+        if let Some(owner) = system.owner {
+            draw_circle_lines(sx, sy, STAR_GLOW_RADIUS + 5.0, 2.0, owner.color());
+        }
+        if game.selected_system == Some(system.id) {
+            draw_circle_lines(
+                sx,
+                sy,
+                STAR_GLOW_RADIUS + 10.0,
+                2.5,
+                Color::new(1.0, 0.95, 0.4, 1.0),
+            );
+        }
+        for (i, planet) in system.planets.iter().enumerate() {
+            let angle = i as f32 * 2.4 + 0.6;
+            let pr = STAR_GLOW_RADIUS + 8.0 + i as f32 * 4.0;
+            let px = sx + angle.cos() * pr;
+            let py = sy + angle.sin() * pr;
+            draw_circle(px, py, 3.5, planet.biome.color());
+        }
+        draw_circle(sx, sy, STAR_GLOW_RADIUS, Color::new(1.0, 1.0, 1.0, 0.12));
+        draw_circle(sx, sy, STAR_RADIUS, system.star_color.color());
+        let name_w = system.name.len() as f32 * 13.0 * 0.55;
+        draw_text(
+            &system.name,
+            sx - name_w / 2.0,
+            sy + STAR_GLOW_RADIUS + 24.0,
+            13.0,
+            Color::new(0.85, 0.90, 1.00, 1.0),
+        );
+    }
+
+    // Flotten
+    for fleet in &game.fleets {
+        if let Some((nx, ny)) = fleet.normalized_pos(&game.galaxy.systems) {
+            let (fx, fy) = game.fleet_pos(nx, ny);
+            let color = fleet.owner.color();
+            let rot = fleet_rotation(fleet, &game.galaxy.systems);
+            let pts = triangle_points(fx, fy, 9.0, rot);
+            draw_triangle(pts[0], pts[1], pts[2], color);
+            draw_triangle_lines(pts[0], pts[1], pts[2], 1.5, WHITE);
+            draw_text(&format!("{}", fleet.ship_count()), fx - 6.0, fy - 10.0, 11.0, WHITE);
+            if game.selected_fleet == Some(fleet.id) {
+                draw_circle_lines(
+                    fx,
+                    fy,
+                    15.0,
+                    2.0,
+                    Color::new(1.0, 0.95, 0.4, 1.0),
+                );
+            }
+        }
+    }
+
+    // Flotten-Hinweis
+    if game.selected_fleet.is_some() {
+        draw_text(
+            "Ziel wählen: klicke ein System",
+            mw / 2.0 - 95.0,
+            my_ + 24.0,
+            13.0,
+            Color::new(1.0, 0.95, 0.4, 1.0),
+        );
+    }
+
+    // Runde beenden
+    let end_btn = Button::new(mw - 190.0, my_ + mh - 54.0, 170.0, 40.0, "Runde beenden");
+    draw_button(&end_btn, (mx, my));
+
+    // Rechtspanel
+    if game.colony_open && game.selected_system.is_some() {
+        draw_colony_panel(game, mx, my);
+    } else {
+        draw_info_panel(game, mx, my);
+    }
+}
+
+fn fleet_rotation(fleet: &Fleet, systems: &[StarSystem]) -> f32 {
+    if let Some(tid) = fleet.target_id {
+        if let (Some(origin), Some(target)) = (systems.get(fleet.origin_id), systems.get(tid)) {
+            return (target.ny - origin.ny).atan2(target.nx - origin.nx);
+        }
+    }
+    0.0
+}
+
+fn triangle_points(cx: f32, cy: f32, r: f32, rot: f32) -> [Vec2; 3] {
+    [
+        vec2(cx + r * rot.cos(), cy + r * rot.sin()),
+        vec2(cx + r * 0.7 * (rot + 2.4).cos(), cy + r * 0.7 * (rot + 2.4).sin()),
+        vec2(cx + r * 0.7 * (rot - 2.4).cos(), cy + r * 0.7 * (rot - 2.4).sin()),
+    ]
+}
+
+fn draw_info_panel(game: &GameState, _mx: f32, _my: f32) {
+    let sw = screen_width();
+    let sh = screen_height();
+    let px = sw - RIGHT_PANEL_W;
+    draw_panel(px, TOP_BAR_H, RIGHT_PANEL_W, sh - TOP_BAR_H);
+
+    let Some(sys_id) = game.selected_system else {
+        draw_text("Kein System ausgewählt", px + 14.0, TOP_BAR_H + 34.0, 14.0, Color::new(0.6, 0.7, 0.85, 1.0));
+        draw_text("Klicke ein System auf der Karte", px + 14.0, TOP_BAR_H + 56.0, 12.0, Color::new(0.5, 0.6, 0.75, 1.0));
+        draw_log_panel(game, px, sh);
+        return;
+    };
+    let system = &game.galaxy.systems[sys_id];
+    let mut y = TOP_BAR_H + 12.0;
+
+    draw_section_header(px + 12.0, y, RIGHT_PANEL_W - 24.0, &system.name);
+    y += 32.0;
+    draw_kv_row(px + 12.0, y, "Stern", system.star_color.label());
+    y += 22.0;
+    draw_kv_row(
+        px + 12.0,
+        y,
+        "Eigentümer",
+        system.owner.map(|o| o.label()).unwrap_or("Frei"),
+    );
+    y += 22.0;
+    draw_kv_row(
+        px + 12.0,
+        y,
+        "Planeten",
+        &format!("{}", system.planets.len()),
+    );
+    y += 26.0;
+
+    draw_section_header(px + 12.0, y, RIGHT_PANEL_W - 24.0, "Planeten");
+    y += 28.0;
+    for planet in &system.planets {
+        draw_text(&format!("• {}", planet.name), px + 16.0, y, 12.0, WHITE);
+        draw_text(
+            &format!(
+                "{} / {} / {}",
+                planet.biome.label(),
+                planet.size.label(),
+                planet.wealth.label()
+            ),
+            px + 16.0,
+            y + 14.0,
+            10.5,
+            Color::new(0.7, 0.78, 0.9, 1.0),
+        );
+        y += 32.0;
+    }
+
+    let fleets_here: Vec<&Fleet> = game
+        .fleets
+        .iter()
+        .filter(|f| f.system_id == Some(sys_id))
+        .collect();
+    if !fleets_here.is_empty() {
+        draw_section_header(px + 12.0, y, RIGHT_PANEL_W - 24.0, "Flotten");
+        y += 28.0;
+        for fleet in fleets_here {
+            draw_text(
+                &format!("Flotte #{} ({})", fleet.id, fleet.owner.label()),
+                px + 16.0,
+                y,
+                12.0,
+                fleet.owner.color(),
+            );
+            y += 16.0;
+            for ship in &fleet.ships {
+                draw_text(
+                    &format!(
+                        "  {}  H:{}/{} S:{}/{} A:{}",
+                        ship.kind.label(),
+                        ship.hull,
+                        ship.max_hull(),
+                        ship.shields,
+                        ship.max_shields(),
+                        ship.kind.attack()
+                    ),
+                    px + 20.0,
+                    y,
+                    10.5,
+                    Color::new(0.72, 0.80, 0.92, 1.0),
+                );
+                y += 13.0;
+            }
+            y += 6.0;
+        }
+    }
+
+    draw_log_panel(game, px, sh);
+}
+
+fn draw_log_panel(game: &GameState, px: f32, sh: f32) {
+    let y = sh - 150.0;
+    draw_section_header(px + 12.0, y, RIGHT_PANEL_W - 24.0, "PROTOKOLL");
+    for (i, msg) in game.log.iter().rev().take(4).enumerate() {
+        draw_text(
+            msg,
+            px + 14.0,
+            y + 24.0 + i as f32 * 16.0,
+            10.5,
+            Color::new(0.72, 0.80, 0.92, 1.0),
+        );
+    }
+}
+
+fn draw_colony_panel(game: &GameState, mx: f32, my: f32) {
+    let sw = screen_width();
+    let sh = screen_height();
+    let px = sw - RIGHT_PANEL_W;
+    draw_panel(px, TOP_BAR_H, RIGHT_PANEL_W, sh - TOP_BAR_H);
+
+    let Some(layout) = colony_panel_layout(game) else {
+        draw_text("Keine Kolonie", px + 14.0, TOP_BAR_H + 34.0, 14.0, WHITE);
+        return;
+    };
+    let sys_id = game.selected_system.unwrap();
+    let system = &game.galaxy.systems[sys_id];
+    let colony_idx = game
+        .colonies
+        .iter()
+        .position(|c| c.system_id == sys_id)
+        .unwrap();
+    let colony = &game.colonies[colony_idx];
+
+    let y0 = layout.y0;
+    draw_section_header(
+        layout.cx,
+        y0,
+        layout.cw,
+        &format!("Kolonie – {}", system.name),
+    );
+
+    // Bevölkerung
+    draw_text(
+        &format!("Bevölkerung: {}", colony.population),
+        layout.cx,
+        y0 + 46.0,
+        14.0,
+        WHITE,
+    );
+    if !colony.is_balanced() {
+        draw_text(
+            "Nicht balanciert!",
+            layout.cx + layout.cw - 112.0,
+            y0 + 46.0,
+            12.0,
+            Color::new(1.0, 0.45, 0.4, 1.0),
+        );
+    }
+
+    // Verteilung
+    let labels = ["Nahrung", "Industrie", "Forschung"];
+    let values = [colony.farming, colony.production, colony.science];
+    for field in 0..3 {
+        let row_y = layout.dist_row_y[field];
+        draw_text(
+            labels[field],
+            layout.cx,
+            row_y + 16.0,
+            13.0,
+            Color::new(0.75, 0.82, 0.92, 1.0),
+        );
+        draw_text(
+            &values[field].to_string(),
+            layout.cx + layout.cw - 92.0,
+            row_y + 17.0,
+            15.0,
+            WHITE,
+        );
+        draw_circle_button(
+            layout.minus[field].0,
+            layout.minus[field].1,
+            10.0,
+            "-",
+            (mx, my),
+        );
+        draw_circle_button(
+            layout.plus[field].0,
+            layout.plus[field].1,
+            10.0,
+            "+",
+            (mx, my),
+        );
+    }
+
+    // Einkommen
+    let inc_c = colony.credits_per_turn(game.tech.industrie);
+    let inc_r = colony.rp_per_turn();
+    draw_kv_row(layout.cx, layout.income_y, "Credits/Runde", &format!("+{}", inc_c));
+    draw_kv_row(layout.cx, layout.income_y + 20.0, "RP/Runde", &format!("+{}", inc_r));
+
+    // Warteschlange
+    draw_section_header(layout.cx, layout.queue_y, layout.cw, "Warteschlange");
+    let mut qy = layout.queue_start_y;
+    if colony.queue.is_empty() {
+        draw_text("Leer", layout.cx + 4.0, qy + 14.0, 12.0, Color::new(0.5, 0.6, 0.75, 1.0));
+    } else {
+        for item in &colony.queue {
+            let total = item.item.duration() as f32;
+            let progress = 1.0 - item.turns_left as f32 / total;
+            draw_text(
+                &format!("{} ({} R.)", item.item.label(), item.turns_left),
+                layout.cx + 4.0,
+                qy + 12.0,
+                11.5,
+                WHITE,
+            );
+            draw_bar(
+                layout.cx + 4.0,
+                qy + 15.0,
+                layout.cw - 8.0,
+                5.0,
+                progress,
+                Color::new(0.35, 0.80, 0.45, 1.0),
+            );
+            qy += 24.0;
+        }
+    }
+
+    // Bauen
+    draw_section_header(layout.cx, layout.build_header_y, layout.cw, "Bauen");
+    for (bx, by, bw, bh, item) in &layout.build_rects {
+        let hover = mx >= *bx && mx <= *bx + *bw && my >= *by && my <= *by + *bh;
+        let bg = if hover {
+            Color::new(0.25, 0.45, 0.55, 1.0)
+        } else {
+            Color::new(0.14, 0.20, 0.30, 1.0)
+        };
+        draw_rectangle(*bx, *by, *bw, *bh, bg);
+        draw_rectangle_lines(*bx, *by, *bw, *bh, 1.2, Color::new(0.40, 0.55, 0.75, 0.9));
+        let label = format!("{}  {} BC", item.label(), item.cost());
+        draw_text(&label, bx + 10.0, by + 17.0, 12.0, WHITE);
+    }
+
+    // Schließen
+    draw_button(&layout.close, (mx, my));
+}
+
+fn draw_tech_tree(game: &GameState, mx: f32, my: f32) {
+    let sw = screen_width();
+    let sh = screen_height();
+    draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.03, 0.05, 0.10, 0.97));
+
+    draw_text("TECHNOLOGIEBAUM", 30.0, 44.0, 26.0, WHITE);
+    draw_text(
+        &format!("RP: {}", game.rp),
+        sw - 150.0,
+        44.0,
+        16.0,
+        Color::new(0.45, 0.85, 1.00, 1.0),
+    );
+    let close = Button::new(sw - 120.0, 10.0, 100.0, 32.0, "Schließen");
+    draw_button(&close, (mx, my));
+
+    let categories = tech_categories();
+    let col_w = (sw - 60.0) / 3.0;
+    for (i, cat) in categories.iter().enumerate() {
+        let cx = 30.0 + i as f32 * col_w;
+        let cy = 70.0;
+        draw_section_header(cx, cy, col_w - 12.0, cat.label());
+        draw_text(
+            cat.description(),
+            cx + 8.0,
+            cy + 40.0,
+            12.0,
+            Color::new(0.65, 0.75, 0.88, 1.0),
+        );
+        let level = game.tech.level(*cat);
+        for stage in 1..=2u8 {
+            let tech_id = tech_id_for(*cat, stage);
+            let by = cy + 52.0 + (stage - 1) as f32 * 96.0;
+            let btn = Button::new(cx + 4.0, by, col_w - 20.0, 86.0, tech_id.name());
+            let purchased = level >= stage;
+            let available = level == stage - 1;
+            let hover = btn.contains(mx, my);
+            let bg = if purchased {
+                Color::new(0.16, 0.38, 0.22, 1.0)
+            } else if available {
+                if hover {
+                    Color::new(0.25, 0.45, 0.55, 1.0)
+                } else {
+                    Color::new(0.14, 0.20, 0.30, 1.0)
+                }
+            } else {
+                Color::new(0.10, 0.13, 0.20, 1.0)
+            };
+            draw_rectangle(btn.x, btn.y, btn.w, btn.h, bg);
+            draw_rectangle_lines(
+                btn.x,
+                btn.y,
+                btn.w,
+                btn.h,
+                1.5,
+                if purchased {
+                    Color::new(0.45, 0.9, 0.55, 1.0)
+                } else if available {
+                    Color::new(0.60, 0.85, 1.00, 1.0)
+                } else {
+                    Color::new(0.30, 0.35, 0.45, 1.0)
+                },
+            );
+            draw_text(tech_id.name(), btn.x + 12.0, btn.y + 22.0, 15.0, WHITE);
+            draw_text(
+                tech_id.description(),
+                btn.x + 12.0,
+                btn.y + 40.0,
+                12.0,
+                Color::new(0.70, 0.80, 0.92, 1.0),
+            );
+            let status = if purchased {
+                "Erforscht".to_string()
+            } else if available {
+                format!("{} RP – klicken", tech_id.cost())
+            } else {
+                "Gesperrt".to_string()
+            };
+            let status_color = if purchased {
+                Color::new(0.45, 0.9, 0.55, 1.0)
+            } else if available {
+                Color::new(1.0, 0.85, 0.4, 1.0)
+            } else {
+                Color::new(0.45, 0.50, 0.60, 1.0)
+            };
+            draw_text(&status, btn.x + 12.0, btn.y + 62.0, 12.0, status_color);
+        }
+    }
+}
+
+fn draw_combat(game: &GameState, mx: f32, my: f32) {
+    let sw = screen_width();
+    let sh = screen_height();
+    draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.02, 0.03, 0.06, 0.97));
+
+    draw_text("TAKTISCHER KAMPF", 24.0, 32.0, 22.0, WHITE);
+    draw_text(
+        &format!("Runde {}", game.combat.round),
+        sw - 140.0,
+        32.0,
+        14.0,
+        WHITE,
+    );
+
+    let grid_w = GRID_W as f32 * COMBAT_TILE;
+    let grid_h = GRID_H as f32 * COMBAT_TILE;
+    let gx = (sw - grid_w) / 2.0;
+    let gy = 60.0;
+
+    // Gitter
+    draw_rectangle(gx, gy, grid_w, grid_h, Color::new(0.08, 0.10, 0.16, 1.0));
+    for y in 0..GRID_H {
+        for x in 0..GRID_W {
+            let x_px = gx + x as f32 * COMBAT_TILE;
+            let y_px = gy + y as f32 * COMBAT_TILE;
+            let color = if (x + y) % 2 == 0 {
+                Color::new(0.10, 0.12, 0.20, 1.0)
+            } else {
+                Color::new(0.12, 0.14, 0.22, 1.0)
+            };
+            draw_rectangle(x_px, y_px, COMBAT_TILE, COMBAT_TILE, color);
+        }
+    }
+
+    // Erreichbare Felder
+    let reachable = game.combat.reachable_tiles();
+    for (rx, ry) in reachable {
+        let x_px = gx + rx as f32 * COMBAT_TILE;
+        let y_px = gy + ry as f32 * COMBAT_TILE;
+        draw_rectangle(
+            x_px,
+            y_px,
+            COMBAT_TILE,
+            COMBAT_TILE,
+            Color::new(0.20, 0.45, 0.35, 0.55),
+        );
+    }
+
+    // Zielbare Gegner
+    let targetable = game.combat.targetable_ships();
+    for &ti in &targetable {
+        let s = &game.combat.ships[ti];
+        let x_px = gx + s.x as f32 * COMBAT_TILE;
+        let y_px = gy + s.y as f32 * COMBAT_TILE;
+        draw_rectangle_lines(
+            x_px,
+            y_px,
+            COMBAT_TILE,
+            COMBAT_TILE,
+            2.5,
+            Color::new(1.0, 0.4, 0.3, 1.0),
+        );
+    }
+
+    // Schiffe
+    for (i, s) in game.combat.ships.iter().enumerate() {
+        if !s.alive() {
+            continue;
+        }
+        let x_px = gx + s.x as f32 * COMBAT_TILE;
+        let y_px = gy + s.y as f32 * COMBAT_TILE;
+        let cx = x_px + COMBAT_TILE / 2.0;
+        let cy = y_px + COMBAT_TILE / 2.0;
+        let r = COMBAT_TILE * 0.35;
+        draw_circle(cx, cy, r, s.faction.color());
+        draw_circle_lines(cx, cy, r, 2.0, WHITE);
+        if game.combat.current_ship_idx() == Some(i) {
+            draw_circle_lines(cx, cy, r + 4.0, 3.0, Color::new(1.0, 0.95, 0.4, 1.0));
+        }
+        draw_bar(
+            x_px + 6.0,
+            y_px + COMBAT_TILE - 12.0,
+            COMBAT_TILE - 12.0,
+            4.0,
+            s.shields as f32 / s.max_shields as f32,
+            Color::new(0.4, 0.7, 1.0, 1.0),
+        );
+        draw_bar(
+            x_px + 6.0,
+            y_px + COMBAT_TILE - 6.0,
+            COMBAT_TILE - 12.0,
+            4.0,
+            s.hull as f32 / s.max_hull as f32,
+            Color::new(0.3, 0.9, 0.4, 1.0),
+        );
+    }
+
+    // Initiative-Leiste
+    let order_y = gy + grid_h + 12.0;
+    draw_text(
+        "Initiative:",
+        gx,
+        order_y + 14.0,
+        13.0,
+        Color::new(0.7, 0.8, 0.9, 1.0),
+    );
+    let mut ox = gx + 84.0;
+    for (k, &idx) in game.combat.turn_order.iter().enumerate() {
+        let s = &game.combat.ships[idx];
+        if !s.alive() {
+            continue;
+        }
+        let is_current = k == game.combat.current_idx;
+        let label = format!("{} {}", if is_current { "►" } else { "" }, s.kind.label());
+        let color = if is_current {
+            Color::new(1.0, 0.95, 0.4, 1.0)
+        } else {
+            s.faction.color()
+        };
+        draw_text(&label, ox, order_y + 14.0, 12.0, color);
+        ox += 96.0;
+    }
+
+    // Log
+    let log_y = order_y + 28.0;
+    draw_section_header(gx, log_y, grid_w, "KAMPF-PROTOKOLL");
+    for (i, msg) in game.combat.log.iter().rev().take(4).enumerate() {
+        draw_text(
+            msg,
+            gx + 6.0,
+            log_y + 36.0 + i as f32 * 16.0,
+            11.0,
+            Color::new(0.75, 0.82, 0.92, 1.0),
+        );
+    }
+
+    // Ende Runde
+    if !game.combat.is_over() {
+        let btn = Button::new(sw - 200.0, sh - 60.0, 180.0, 42.0, "Ende Runde");
+        draw_button(&btn, (mx, my));
+    }
+
+    // Ergebnis-Overlay
+    if game.combat.is_over() {
+        let won = game.combat.result == Some(CombatResult::PlayerWon);
+        let msg = if won {
+            "SIEG! System erobert"
+        } else {
+            "NIEDERLAGE! Flotte verloren"
+        };
+        draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.0, 0.0, 0.0, 0.6));
+        draw_centered_text(
+            msg,
+            sw / 2.0,
+            sh / 2.0 - 20.0,
+            34.0,
+            if won {
+                Color::new(0.4, 1.0, 0.5, 1.0)
+            } else {
+                Color::new(1.0, 0.4, 0.3, 1.0)
+            },
+        );
+        let btn = Button::new(sw / 2.0 - 110.0, sh / 2.0 + 20.0, 220.0, 44.0, "Zurück zur Galaxie");
+        draw_button(&btn, (mx, my));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn outcome_is_none_at_start() {
+        let game = GameState::new();
+        assert!(game.outcome.is_none());
+    }
+
+    #[test]
+    fn outcome_defeat_when_no_player_systems() {
+        let mut game = GameState::new();
+        for sys in &mut game.galaxy.systems {
+            if sys.owner == Some(Faction::Player) {
+                sys.owner = Some(Faction::Ai);
+            }
+        }
+        game.check_outcome();
+        assert_eq!(game.outcome, Some(GameOutcome::Defeat));
+    }
+
+    #[test]
+    fn outcome_victory_when_no_ai_systems() {
+        let mut game = GameState::new();
+        for sys in &mut game.galaxy.systems {
+            if sys.owner == Some(Faction::Ai) {
+                sys.owner = Some(Faction::Player);
+            }
+        }
+        game.check_outcome();
+        assert_eq!(game.outcome, Some(GameOutcome::Victory));
+    }
+
+    #[test]
+    fn end_turn_produces_income_and_advances_turn() {
+        let mut game = GameState::new();
+        let turn_before = game.turn;
+        let credits_before = game.credits;
+        let rp_before = game.rp;
+        game.end_turn();
+        assert_eq!(game.turn, turn_before + 1);
+        assert!(game.credits > credits_before);
+        assert!(game.rp >= rp_before);
+    }
+}
