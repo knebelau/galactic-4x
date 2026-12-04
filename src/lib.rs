@@ -9,7 +9,7 @@ pub mod models;
 pub mod rng;
 pub mod ui;
 
-use combat::{CombatResult, CombatShip, CombatState, GRID_H, GRID_W};
+use combat::{CombatResult, CombatShip, CombatState, WeaponKind, GRID_H, GRID_W};
 use galaxy::Galaxy;
 use macroquad::prelude::*;
 use models::*;
@@ -416,6 +416,16 @@ impl GameState {
         }
     }
 
+    fn transit_turns(&self, fleet_id: u32, target_id: usize, drive_level: u8) -> u32 {
+        let Some(fleet) = self.fleets.iter().find(|f| f.id == fleet_id) else {
+            return 0;
+        };
+        let origin = fleet.system_id.unwrap_or(fleet.origin_id);
+        let dist = self.galaxy.distance(origin, target_id);
+        let base_turns = (dist * 3.0).ceil().max(1.0) as u32;
+        base_turns.saturating_sub(drive_level as u32).max(1).min(3)
+    }
+
     fn send_fleet(&mut self, fleet_id: u32, target_id: usize, drive_level: u8) {
         let (origin, in_transit) = {
             let Some(fleet) = self.fleets.iter().find(|f| f.id == fleet_id) else {
@@ -430,9 +440,7 @@ impl GameState {
         if origin == target_id {
             return;
         }
-        let dist = self.galaxy.distance(origin, target_id);
-        let base_turns = (dist * 3.0).ceil().max(1.0) as u32;
-        let turns = base_turns.saturating_sub(drive_level as u32).max(1).min(3);
+        let turns = self.transit_turns(fleet_id, target_id, drive_level);
         if let Some(fleet) = self.fleets.iter_mut().find(|f| f.id == fleet_id) {
             fleet.origin_id = origin;
             fleet.target_id = Some(target_id);
@@ -798,6 +806,16 @@ fn tech_tree_click(game: &mut GameState, mx: f32, my: f32) {
 
 // ── Kampf ────────────────────────────────────────────────────────────────
 
+fn combat_weapon_rects(sw: f32, sh: f32) -> [(f32, f32, f32, f32, WeaponKind); 2] {
+    let bw = 110.0;
+    let bh = 34.0;
+    let y = sh - 104.0;
+    [
+        (sw - 320.0, y, bw, bh, WeaponKind::Laser),
+        (sw - 200.0, y, bw, bh, WeaponKind::Raketen),
+    ]
+}
+
 fn combat_click(game: &mut GameState, mx: f32, my: f32) {
     let sw = screen_width();
     let sh = screen_height();
@@ -808,6 +826,16 @@ fn combat_click(game: &mut GameState, mx: f32, my: f32) {
             finish_combat(game);
         }
         return;
+    }
+
+    // Waffen-Wahl (Spieler)
+    if game.combat.current_is_player() {
+        for (wx, wy, ww, wh, weapon) in combat_weapon_rects(sw, sh) {
+            if mx >= wx && mx < wx + ww && my >= wy && my < wy + wh {
+                game.combat.selected_weapon = weapon;
+                return;
+            }
+        }
     }
 
     let btn = Button::new(sw - 200.0, sh - 60.0, 180.0, 42.0, "Ende Runde");
@@ -831,7 +859,8 @@ fn combat_click(game: &mut GameState, mx: f32, my: f32) {
                 .position(|s| s.alive() && s.x == tx && s.y == ty);
             if let Some(ti) = target_idx {
                 if game.combat.targetable_ships().contains(&ti) {
-                    game.combat.fire_at(ti, game.tech.waffen);
+                    let weapon = game.combat.selected_weapon;
+                    game.combat.fire_at(ti, game.tech.waffen, weapon);
                     game.combat.end_turn();
                     return;
                 }
@@ -859,7 +888,7 @@ fn ai_action(game: &mut GameState) {
             .copied()
             .min_by_key(|&t| game.combat.ships[t].hull + game.combat.ships[t].shields)
             .unwrap();
-        game.combat.fire_at(target, 0);
+        game.combat.fire_at(target, 0, WeaponKind::Laser);
         game.combat.end_turn();
         return;
     }
@@ -1075,6 +1104,9 @@ fn draw_galaxy(game: &GameState, mx: f32, my: f32) {
         draw_line(ax, ay, bx, by, 1.5, Color::new(0.25, 0.35, 0.55, 0.45));
     }
 
+    // Reichweitenkreise fuer die ausgewaehlte Flotte
+    draw_range_circles(game);
+
     // Systeme
     for system in &game.galaxy.systems {
         let (sx, sy) = game.system_pos(system);
@@ -1151,6 +1183,66 @@ fn draw_galaxy(game: &GameState, mx: f32, my: f32) {
         draw_colony_panel(game, mx, my);
     } else {
         draw_info_panel(game, mx, my);
+    }
+}
+
+/// Flaechiger Kreis um die ausgewaehlte, angedockte Flotte + Ringe um erreichbare Systeme.
+fn draw_range_circles(game: &GameState) {
+    let Some(fid) = game.selected_fleet else { return };
+    let Some(fleet) = game.fleets.iter().find(|f| f.id == fid) else { return };
+    if fleet.in_transit() {
+        return;
+    }
+    let Some(origin) = fleet.system_id else { return };
+    let Some(origin_sys) = game.galaxy.systems.get(origin) else { return };
+    let (ox, oy) = game.system_pos(origin_sys);
+    let drive = game.tech.antrieb;
+
+    // Erreichbare Systeme (max. 3 Runden)
+    let mut reachable: Vec<(usize, u32, f32)> = Vec::new(); // (sys_id, turns, pixel_dist)
+    for system in &game.galaxy.systems {
+        if system.id == origin {
+            continue;
+        }
+        let turns = game.transit_turns(fid, system.id, drive);
+        if turns <= 3 {
+            let (sx, sy) = game.system_pos(system);
+            let pixel_dist = (sx - ox).hypot(sy - oy);
+            reachable.push((system.id, turns, pixel_dist));
+        }
+    }
+    if reachable.is_empty() {
+        return;
+    }
+
+    // Reichweitenkreis um den Ursprung
+    let max_r = reachable.iter().map(|(_, _, d)| *d).fold(0.0_f32, f32::max);
+    draw_circle_lines(
+        ox,
+        oy,
+        max_r,
+        2.0,
+        Color::new(0.3, 0.9, 0.7, 0.35),
+    );
+
+    // Ringe um erreichbare Systeme
+    for (sys_id, turns, _) in reachable {
+        let Some(sys) = game.galaxy.systems.get(sys_id) else { continue };
+        let (sx, sy) = game.system_pos(sys);
+        draw_circle_lines(
+            sx,
+            sy,
+            STAR_GLOW_RADIUS + 16.0,
+            2.0,
+            Color::new(0.3, 0.9, 0.7, 0.75),
+        );
+        draw_text(
+            &format!("{}", turns),
+            sx - 6.0,
+            sy - STAR_GLOW_RADIUS - 20.0,
+            12.0,
+            Color::new(0.6, 1.0, 0.85, 1.0),
+        );
     }
 }
 
@@ -1637,6 +1729,34 @@ fn draw_combat(game: &GameState, mx: f32, my: f32) {
             11.0,
             Color::new(0.75, 0.82, 0.92, 1.0),
         );
+    }
+
+    // Waffen-Wahl (Spieler)
+    if !game.combat.is_over() && game.combat.current_is_player() {
+        for (wx, wy, ww, wh, weapon) in combat_weapon_rects(sw, sh) {
+            let selected = game.combat.selected_weapon == weapon;
+            let btn = Button::new(wx, wy, ww, wh, weapon.label());
+            draw_button(&btn, (mx, my));
+            // Auswahl-Rahmen + Indikator
+            if selected {
+                draw_rectangle_lines(
+                    wx - 1.0,
+                    wy - 1.0,
+                    ww + 2.0,
+                    wh + 2.0,
+                    2.0,
+                    Color::new(1.0, 0.95, 0.4, 1.0),
+                );
+                draw_circle(wx + ww - 12.0, wy + wh / 2.0, 5.0, Color::new(1.0, 0.95, 0.4, 1.0));
+            }
+            draw_text(
+                weapon.description(),
+                wx,
+                wy + wh + 12.0,
+                10.0,
+                Color::new(0.65, 0.75, 0.85, 1.0),
+            );
+        }
     }
 
     // Ende Runde

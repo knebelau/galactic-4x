@@ -66,6 +66,29 @@ pub enum CombatResult {
     PlayerLost,
 }
 
+/// Waffentyp des aktuellen Schiffs: Laser (Einzelziel) oder Raketen (AOE).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WeaponKind {
+    Laser,
+    Raketen,
+}
+
+impl WeaponKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            WeaponKind::Laser => "Laser",
+            WeaponKind::Raketen => "Raketen",
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            WeaponKind::Laser => "Einzelziel, voller Schaden",
+            WeaponKind::Raketen => "AOE: Ziel + Nachbarn (50%)",
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct CombatState {
     pub active: bool,
@@ -82,6 +105,8 @@ pub struct CombatState {
     pub result: Option<CombatResult>,
     /// Letzter Treffer: (Quelle, Ziel, Schaden) – fuer Anzeige.
     pub last_hit: Option<(usize, usize, i32)>,
+    /// Aktuell ausgewaehlte Waffe (Spielerwahl).
+    pub selected_weapon: WeaponKind,
 }
 
 impl CombatState {
@@ -100,6 +125,7 @@ impl CombatState {
             log: Vec::new(),
             result: None,
             last_hit: None,
+            selected_weapon: WeaponKind::Laser,
         }
     }
 
@@ -258,18 +284,8 @@ impl CombatState {
         out
     }
 
-    /// Feuert auf ein Ziel. Gibt Schaden zurück (0 bei ungültigem Ziel).
-    pub fn fire_at(&mut self, target_idx: usize, weapons_level: u8) -> i32 {
-        let Some(idx) = self.current_ship_idx() else {
-            return 0;
-        };
-        if !self.targetable_ships().contains(&target_idx) {
-            return 0;
-        }
-        let weapons_mult = 1.0 + 0.25 * weapons_level as f64;
-        let dmg = (self.ships[idx].attack() as f64 * weapons_mult).round() as i32;
-
-        // Schilde zuerst, dann Hull
+    /// Wendet Schaden an (Schilde zuerst, dann Hull).
+    fn apply_damage(&mut self, target_idx: usize, dmg: i32) {
         let target = &mut self.ships[target_idx];
         let mut remaining = dmg;
         if target.shields > 0 {
@@ -283,17 +299,62 @@ impl CombatState {
                 target.hull = 0;
             }
         }
+    }
+
+    /// Feuert auf ein Ziel. Gibt Gesamtschaden zurück (0 bei ungültigem Ziel).
+    /// Laser trifft nur das Ziel; Raketen treffen zusätzlich Gegner im 1-Feld-Umfeld.
+    pub fn fire_at(
+        &mut self,
+        target_idx: usize,
+        weapons_level: u8,
+        weapon: WeaponKind,
+    ) -> i32 {
+        let Some(idx) = self.current_ship_idx() else {
+            return 0;
+        };
+        if !self.targetable_ships().contains(&target_idx) {
+            return 0;
+        }
+        let weapons_mult = 1.0 + 0.25 * weapons_level as f64;
+        let attack = self.ships[idx].attack();
+        let dmg = (attack as f64 * weapons_mult).round() as i32;
+
+        self.apply_damage(target_idx, dmg);
+        let mut total = dmg;
+
+        // Raketen: Gegner in Manhattan-Distanz <= 1 um das Ziel bekommen 50%
+        if weapon == WeaponKind::Raketen {
+            let target_faction = self.ships[target_idx].faction;
+            let tx = self.ships[target_idx].x;
+            let ty = self.ships[target_idx].y;
+            let neighbors: Vec<usize> = (0..self.ships.len())
+                .filter(|&i| {
+                    i != target_idx
+                        && self.ships[i].alive()
+                        && self.ships[i].faction == target_faction
+                        && (self.ships[i].x as i32 - tx as i32).unsigned_abs()
+                            + (self.ships[i].y as i32 - ty as i32).unsigned_abs()
+                            <= 1
+                })
+                .collect();
+            for i in neighbors {
+                let dmg_n = (attack as f64 * weapons_mult * 0.5).round() as i32;
+                self.apply_damage(i, dmg_n);
+                total += dmg_n;
+            }
+        }
 
         self.last_hit = Some((idx, target_idx, dmg));
         self.push_log(format!(
-            "{} trifft {} für {} Schaden (Hull: {}/{})",
+            "{} trifft {} mit {} für {} Schaden (Hull: {}/{})",
             self.ships[idx].kind.label(),
             self.ships[target_idx].kind.label(),
+            weapon.label(),
             dmg,
             self.ships[target_idx].hull,
             self.ships[target_idx].max_hull
         ));
-        dmg
+        total
     }
 
     /// Fährt das aktuelle Schiff durch den Aktions-Zyklus.
@@ -402,7 +463,7 @@ mod tests {
         while !cs.is_over() && guard < 500 {
             let targets = cs.targetable_ships();
             if !targets.is_empty() {
-                cs.fire_at(targets[0], 0);
+                cs.fire_at(targets[0], 0, WeaponKind::Laser);
             } else {
                 let tiles = cs.reachable_tiles();
                 if let Some(&(tx, ty)) = tiles.first() {
@@ -417,6 +478,44 @@ mod tests {
     }
 
     #[test]
+    fn rockets_hit_neighbors() {
+        let mut cs = CombatState::new();
+        cs.ships = vec![
+            CombatShip::new(1, Faction::Player, ShipKind::Zerstoerer, 0, 4),
+            CombatShip::new(2, Faction::Ai, ShipKind::Scout, 3, 4),
+            CombatShip::new(2, Faction::Ai, ShipKind::Scout, 3, 5),
+        ];
+        cs.active = true;
+        cs.turn_order = vec![0]; // nur Spieler schuetzen lassen
+        cs.current_idx = 0;
+        cs.round = 1;
+        let target = 1;
+        let dmg = cs.fire_at(target, 0, WeaponKind::Raketen);
+        assert!(dmg > 0);
+        // Nachbar (Index 2) muss auch getroffen worden sein (50%)
+        assert!(cs.ships[2].shields < cs.ships[2].max_shields
+            || cs.ships[2].hull < cs.ships[2].max_hull);
+    }
+
+    #[test]
+    fn laser_does_not_hit_neighbors() {
+        let mut cs = CombatState::new();
+        cs.ships = vec![
+            CombatShip::new(1, Faction::Player, ShipKind::Zerstoerer, 0, 4),
+            CombatShip::new(2, Faction::Ai, ShipKind::Scout, 3, 4),
+            CombatShip::new(2, Faction::Ai, ShipKind::Scout, 3, 5),
+        ];
+        cs.active = true;
+        cs.turn_order = vec![0];
+        cs.current_idx = 0;
+        cs.round = 1;
+        let dmg = cs.fire_at(1, 0, WeaponKind::Laser);
+        assert!(dmg > 0);
+        assert_eq!(cs.ships[2].shields, cs.ships[2].max_shields);
+        assert_eq!(cs.ships[2].hull, cs.ships[2].max_hull);
+    }
+
+    #[test]
     fn fire_damages_shields_before_hull() {
         let mut cs = CombatState::new();
         let p = make_fleet(1, Faction::Player, 0);
@@ -428,7 +527,7 @@ mod tests {
         if !targets.is_empty() {
             let target_idx = targets[0];
             let shields_before = cs.ships[target_idx].shields;
-            let dmg = cs.fire_at(target_idx, 0);
+            let dmg = cs.fire_at(target_idx, 0, WeaponKind::Laser);
             assert!(dmg > 0);
             // Schaden muss durch Schilde absorbiert worden sein (Schilde sinken oder Hull)
             assert!(cs.ships[target_idx].shields < shields_before
