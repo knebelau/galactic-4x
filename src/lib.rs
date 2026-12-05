@@ -473,6 +473,23 @@ impl GameState {
         }
     }
 
+    /// Bau-Warteschlange: Eintrag abbrechen (nur wenn es ihn gibt).
+    fn cancel_queue_item(&mut self, colony_idx: usize, index: usize) {
+        let Some(colony) = self.colonies.get(colony_idx) else {
+            return;
+        };
+        let Some(entry) = colony.queue.get(index) else {
+            return;
+        };
+        let label = entry.item.label().to_string();
+        self.record(SaveCommand::CancelQueue { colony: colony_idx, index });
+        if let Some(colony) = self.colonies.get_mut(colony_idx) {
+            colony.queue.remove(index);
+        }
+        self.log.push(format!("{} abgebrochen", label));
+        self.trim_log();
+    }
+
     /// Serialisiert den Spielstand: Header + Seed + Befehle.
     fn to_save_string(&self) -> String {
         let mut out = String::from("G4X10;");
@@ -1368,6 +1385,27 @@ fn colony_panel_click(game: &mut GameState, mx: f32, my: f32) {
             game.do_adjust_colony(colony_idx, field, 1);
             return;
         }
+    }
+
+    // Warteschlange: Klick auf einen Eintrag bricht ihn ab.
+    let cancel_hit = {
+        let colony = &game.colonies[colony_idx];
+        colony
+            .queue
+            .iter()
+            .enumerate()
+            .find(|(i, _)| {
+                let qy = layout.queue_start_y + *i as f32 * 24.0;
+                mx >= layout.cx + 4.0
+                    && mx <= layout.cx + layout.cw - 4.0
+                    && my >= qy
+                    && my <= qy + 20.0
+            })
+            .map(|(i, _)| i)
+    };
+    if let Some(i) = cancel_hit {
+        game.cancel_queue_item(colony_idx, i);
+        return;
     }
 
     // Bau-Buttons
@@ -2503,7 +2541,7 @@ fn draw_colony_panel(game: &GameState, mx: f32, my: f32) {
     draw_kv_row(layout.cx, layout.income_y + 20.0, "RP/Runde", &format!("+{}", inc_r));
 
     // Warteschlange
-    draw_section_header(layout.cx, layout.queue_y, layout.cw, "Warteschlange");
+    draw_section_header(layout.cx, layout.queue_y, layout.cw, "Warteschlange (Klick = abbrechen)");
     let mut qy = layout.queue_start_y;
     if colony.queue.is_empty() {
         draw_text("Leer", layout.cx + 4.0, qy + 14.0, 12.0, Color::new(0.5, 0.6, 0.75, 1.0));
@@ -3137,6 +3175,8 @@ enum SaveCommand {
     CombatRetreat,
     CombatAuto,
     CombatFinish,
+    /// Bau-Warteschlange: Eintrag abbrechen.
+    CancelQueue { colony: usize, index: usize },
 }
 
 fn ship_kind_code(kind: ShipKind) -> u8 {
@@ -3200,6 +3240,9 @@ impl SaveCommand {
             SaveCommand::CombatRetreat => "Q".to_string(),
             SaveCommand::CombatAuto => "S".to_string(),
             SaveCommand::CombatFinish => "Z".to_string(),
+            SaveCommand::CancelQueue { colony, index } => {
+                format!("X{}:{}", colony, index)
+            }
         }
     }
 
@@ -3263,6 +3306,13 @@ impl SaveCommand {
             'Q' => Some(SaveCommand::CombatRetreat),
             'S' => Some(SaveCommand::CombatAuto),
             'Z' => Some(SaveCommand::CombatFinish),
+            'X' => {
+                let (colony, index) = pair()?;
+                Some(SaveCommand::CancelQueue {
+                    colony: colony as usize,
+                    index: index as usize,
+                })
+            }
             _ => None,
         }
     }
@@ -3321,6 +3371,9 @@ fn apply_save_command(game: &mut GameState, cmd: SaveCommand) {
         SaveCommand::CombatRetreat => retreat_combat(game),
         SaveCommand::CombatAuto => auto_resolve_combat(game),
         SaveCommand::CombatFinish => finish_combat(game),
+        SaveCommand::CancelQueue { colony, index } => {
+            game.cancel_queue_item(colony, index)
+        }
     }
     // KI-Aktionen im Kampf laufen automatisch (wie im Hauptloop).
     run_ai_combat(game);
@@ -4078,12 +4131,33 @@ mod tests {
                 item: BuildItem::Ship(ShipKind::Bomber),
             },
             SaveCommand::CombatFinish,
+            SaveCommand::CancelQueue { colony: 1, index: 0 },
         ];
         for cmd in &cmds {
             assert_eq!(&SaveCommand::decode(&cmd.encode()).unwrap(), cmd);
         }
         assert!(SaveCommand::decode("X").is_none());
         assert!(SaveCommand::decode("M1").is_none());
+    }
+
+    #[test]
+    fn cancel_queue_item_roundtrip() {
+        let mut game = GameState::new();
+        let idx = game
+            .colonies
+            .iter()
+            .position(|c| c.owner == Faction::Player)
+            .unwrap();
+        assert!(colony_add_build(&mut game, idx, BuildItem::Ship(ShipKind::Zerstoerer)));
+        assert_eq!(game.colonies[idx].queue.len(), 1);
+        game.cancel_queue_item(idx, 0);
+        assert!(game.colonies[idx].queue.is_empty());
+        // Ungueltige Indizes aendern nichts und werden nicht geloggt.
+        game.cancel_queue_item(idx, 5);
+        // Replay-Pruefung: der Abbruch wird beim Replay erneut ausgefuehrt.
+        let save = game.to_save_string();
+        let replayed = replay_save(&save).unwrap();
+        assert!(replayed.colonies[idx].queue.is_empty());
     }
 
     #[test]
