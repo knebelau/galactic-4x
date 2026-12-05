@@ -149,8 +149,25 @@ impl Galaxy {
             .map(|s| s.id)
             .unwrap_or(player_start);
 
+        // Zweite KI-Fraktion: System, das von Spieler UND erster KI am
+        // weitesten entfernt liegt (maximale Distanz zum naechsten
+        // Fraktions-Startplatz).
+        let ai2_start = systems
+            .iter()
+            .filter(|s| s.id != player_start && s.id != ai_start)
+            .max_by(|a, b| {
+                let da = distance_normalized(a, &systems[player_start])
+                    .min(distance_normalized(a, &systems[ai_start]));
+                let db = distance_normalized(b, &systems[player_start])
+                    .min(distance_normalized(b, &systems[ai_start]));
+                da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .map(|s| s.id)
+            .unwrap_or(player_start);
+
         systems[player_start].owner = Some(Faction::Player);
         systems[ai_start].owner = Some(Faction::Ai);
+        systems[ai2_start].owner = Some(Faction::Ai2);
 
         // Verbindungen: 2 naechste Nachbarn pro System, dedupliziert.
         let mut connection_set = std::collections::HashSet::new();
@@ -198,6 +215,14 @@ impl Galaxy {
             .map(|s| s.id)
             .unwrap_or(0)
     }
+
+    pub fn ai2_start(&self) -> usize {
+        self.systems
+            .iter()
+            .find(|s| s.owner == Some(Faction::Ai2))
+            .map(|s| s.id)
+            .unwrap_or(0)
+    }
 }
 
 #[cfg(test)]
@@ -218,11 +243,15 @@ mod tests {
             assert!(*a < g.systems.len() && *b < g.systems.len());
             assert_ne!(a, b);
         }
-        // Startsysteme existieren und sind verschieden
+        // Startsysteme existieren, sind verschieden und gehoeren drei
+        // Fraktionen.
         let ps = g.player_start();
         let ai = g.ai_start();
+        let ai2 = g.ai2_start();
         assert!(ps < g.systems.len() && ai < g.systems.len());
         assert_ne!(ps, ai);
+        assert_ne!(ai, ai2);
+        assert_ne!(ps, ai2);
         // Alle Nicht-Startsysteme sind neutral (owner: None)
         assert!(g.systems.iter().any(|s| s.owner.is_none()));
         assert_eq!(
@@ -230,7 +259,7 @@ mod tests {
                 .iter()
                 .filter(|s| s.owner.is_some())
                 .count(),
-            2
+            3
         );
         // Jedes System hat 1-3 Planeten
         for s in &g.systems {

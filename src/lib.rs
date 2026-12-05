@@ -144,7 +144,7 @@ fn run_ai_combat(game: &mut GameState) {
         let is_ai = game
             .combat
             .current_ship()
-            .map(|s| s.faction == Faction::Ai)
+            .map(|s| s.faction != Faction::Player)
             .unwrap_or(false);
         if !is_ai {
             break;
@@ -157,6 +157,17 @@ fn run_ai_combat(game: &mut GameState) {
 // Spielzustand
 // ---------------------------------------------------------------------------
 
+/// Eigene Wirtschaft + Forschung + Sensorwissen pro KI-Fraktion.
+#[derive(Clone, Debug)]
+struct AiState {
+    credits: i64,
+    rp: i64,
+    /// Technologielevel der KI (eigenes Forschen, kein Cheaten).
+    tech: TechState,
+    /// Bekanntheit der Systeme aus Sicht dieser Fraktion.
+    known: Vec<bool>,
+}
+
 struct GameState {
     galaxy: Galaxy,
     fleets: Vec<Fleet>,
@@ -166,12 +177,8 @@ struct GameState {
     colony_open: bool,
     turn: u32,
     credits: i64,
-    /// Eigener Ressourcen-Pool der KI (spiegelt die Spieler-Oekonomie).
-    ai_credits: i64,
-    /// Eigener RP-Pool der KI (KI forscht in Antrieb/Industrie).
-    ai_rp: i64,
-    /// Technologielevel der KI (eigenes Forschen, kein Cheaten).
-    ai_tech: TechState,
+    /// Eigene Ressourcen-Pools der KI-Fraktionen (Index 0 = KI, 1 = KI 2).
+    ai_states: Vec<AiState>,
     rp: i64,
     log: Vec<String>,
     combat: CombatState,
@@ -183,8 +190,6 @@ struct GameState {
     outcome: Option<GameOutcome>,
     /// Bekanntheit der Systeme (Fog of War): Index = System-ID.
     explored: Vec<bool>,
-    /// Bekanntheit aus Sicht der KI (umgehrter Fog of War): Index = ID.
-    ai_known: Vec<bool>,
     /// Seed der Galaxie – Basis des Spielstands (siehe Speichern/Laden).
     seed: u64,
     /// Vom Spieler ausgefuehrte Befehle in chronologischer Reihenfolge.
@@ -206,6 +211,7 @@ impl GameState {
         let galaxy = Galaxy::generate();
         let player_start = galaxy.player_start();
         let ai_start = galaxy.ai_start();
+        let ai2_start = galaxy.ai2_start();
 
         let player_fleet = Fleet::docked(
             1,
@@ -223,14 +229,22 @@ impl GameState {
             ai_start,
             vec![Ship::new(ShipKind::Zerstoerer), Ship::new(ShipKind::Zerstoerer)],
         );
+        let ai2_fleet = Fleet::docked(
+            3,
+            Faction::Ai2,
+            ai2_start,
+            vec![Ship::new(ShipKind::Zerstoerer), Ship::new(ShipKind::Zerstoerer)],
+        );
 
         let colony = Colony::new(&galaxy.systems[player_start], Faction::Player);
         let ai_colony = Colony::new(&galaxy.systems[ai_start], Faction::Ai);
+        let ai2_colony = Colony::new(&galaxy.systems[ai2_start], Faction::Ai2);
 
         let mut log = Vec::new();
         log.push("Neue Galaxie generiert.".to_string());
         log.push(format!("Spielerstarthafen: {}", galaxy.systems[player_start].name));
         log.push(format!("KI-Basis: {}", galaxy.systems[ai_start].name));
+        log.push(format!("KI-2-Basis: {}", galaxy.systems[ai2_start].name));
 
         let mut background_stars = Vec::new();
         for _ in 0..160 {
@@ -264,30 +278,47 @@ impl GameState {
             }
         }
 
-        // KI-Wissen spiegelt die Spieler-Sensoren (kein Cheaten).
-        let mut ai_known = vec![false; galaxy.systems.len()];
-        ai_known[ai_start] = true;
-        for (a, b) in &galaxy.connections {
-            if *a == ai_start {
-                ai_known[*b] = true;
+        // KI-Wissen spiegelt die Spieler-Sensoren (kein Cheaten) - pro
+        // Fraktion getrennt.
+        let make_known = |start: usize, galaxy: &Galaxy| {
+            let mut known = vec![false; galaxy.systems.len()];
+            known[start] = true;
+            for (a, b) in &galaxy.connections {
+                if *a == start {
+                    known[*b] = true;
+                }
+                if *b == start {
+                    known[*a] = true;
+                }
             }
-            if *b == ai_start {
-                ai_known[*a] = true;
-            }
-        }
+            known
+        };
+        let ai_known = make_known(ai_start, &galaxy);
+        let ai2_known = make_known(ai2_start, &galaxy);
 
         GameState {
             galaxy,
-            fleets: vec![player_fleet, ai_fleet],
-            colonies: vec![colony, ai_colony],
+            fleets: vec![player_fleet, ai_fleet, ai2_fleet],
+            colonies: vec![colony, ai_colony, ai2_colony],
             selected_system: None,
             selected_fleet: None,
             colony_open: false,
             turn: 1,
             credits: 150,
-            ai_credits: 150,
-            ai_rp: 50,
-            ai_tech: TechState::default(),
+            ai_states: vec![
+                AiState {
+                    credits: 150,
+                    rp: 50,
+                    tech: TechState::default(),
+                    known: ai_known,
+                },
+                AiState {
+                    credits: 150,
+                    rp: 50,
+                    tech: TechState::default(),
+                    known: ai2_known,
+                },
+            ],
             rp: 50,
             log,
             combat: CombatState::new(),
@@ -297,7 +328,6 @@ impl GameState {
             tech: TechState::default(),
             outcome: None,
             explored,
-            ai_known,
             seed,
             history: Vec::new(),
         }
@@ -317,13 +347,23 @@ impl GameState {
         }
     }
 
+    /// Index des KI-Ressourcen-Pools zu einer Fraktion.
+    fn ai_idx(f: Faction) -> usize {
+        match f {
+            Faction::Ai => 0,
+            Faction::Ai2 => 1,
+            _ => 0,
+        }
+    }
+
     /// Beleuchtet Systeme aus Sicht DER KI (umgehrter Nebel des Krieges):
     /// die KI greift nur Known-Systeme an, genau wie der Spieler nur
     /// Known-Systeme sieht.
-    fn reveal_around_ai(&mut self, center: usize, radius: f32) {
+    fn reveal_around_ai(&mut self, center: usize, radius: f32, f: Faction) {
+        let idx = Self::ai_idx(f);
         for s in &self.galaxy.systems {
             if self.galaxy.distance(center, s.id) <= radius {
-                self.ai_known[s.id] = true;
+                self.ai_states[idx].known[s.id] = true;
             }
         }
     }
@@ -378,12 +418,14 @@ impl GameState {
         (credits, rp)
     }
 
-    /// Einkommen der KI-Kolonien (Credits + RP; die KI forscht selbst).
-    fn ai_income(&self) -> (i64, i64) {
+    /// Einkommen der Kolonien einer KI-Fraktion (Credits + RP; die KI
+    /// forscht selbst).
+    fn ai_income(&self, f: Faction) -> (i64, i64) {
+        let idx = Self::ai_idx(f);
         let mut credits = 0;
         let mut rp = 0;
-        for colony in self.colonies.iter().filter(|c| c.owner == Faction::Ai) {
-            credits += colony.credits_per_turn(self.ai_tech.industrie);
+        for colony in self.colonies.iter().filter(|c| c.owner == f) {
+            credits += colony.credits_per_turn(self.ai_states[idx].tech.industrie);
             rp += colony.rp_per_turn();
         }
         (credits, rp)
@@ -433,7 +475,7 @@ impl GameState {
 
     /// Serialisiert den Spielstand: Header + Seed + Befehle.
     fn to_save_string(&self) -> String {
-        let mut out = String::from("G4X7;");
+        let mut out = String::from("G4X8;");
         out.push_str(&self.seed.to_string());
         out.push(';');
         let cmds: Vec<String> = self.history.iter().map(|c| c.encode()).collect();
@@ -476,9 +518,12 @@ impl GameState {
         let (inc_c, inc_r) = self.total_income();
         self.credits += inc_c;
         self.rp += inc_r;
-        let (inc_c_ai, inc_r_ai) = self.ai_income();
-        self.ai_credits += inc_c_ai;
-        self.ai_rp += inc_r_ai;
+        for f in [Faction::Ai, Faction::Ai2] {
+            let idx = Self::ai_idx(f);
+            let (inc_c, inc_r) = self.ai_income(f);
+            self.ai_states[idx].credits += inc_c;
+            self.ai_states[idx].rp += inc_r;
+        }
 
         // 2. Kolonien verarbeiten (Wachstum + Bau-Warteschlange)
         self.process_colonies();
@@ -519,8 +564,10 @@ impl GameState {
             }
         }
 
-        // 5. KI-Zug (Wirtschaft + Flottenbewegung)
-        self.ai_turn();
+        // 5. KI-Zuege (Wirtschaft + Flottenbewegung), je Fraktion.
+        for f in [Faction::Ai, Faction::Ai2] {
+            self.ai_turn(f);
+        }
 
         self.turn += 1;
         self.check_outcome();
@@ -561,7 +608,8 @@ impl GameState {
                 let credits = if owner == Faction::Player {
                     &mut self.credits
                 } else {
-                    &mut self.ai_credits
+                    let idx = Self::ai_idx(owner);
+                    &mut self.ai_states[idx].credits
                 };
                 if *credits >= cost {
                     colony.queue[0].turns_left -= 1;
@@ -635,7 +683,7 @@ impl GameState {
             self.reveal_around(target_id, radius);
         }
         // KI-Sensoren: Ankunft beleuchtet das KI-Wissen (umgehrter Fog).
-        if owner == Faction::Ai {
+        if owner != Faction::Player {
             let has_scout = self
                 .fleets
                 .iter()
@@ -651,7 +699,7 @@ impl GameState {
             } else {
                 SENSOR_RADIUS_LOCAL
             };
-            self.reveal_around_ai(target_id, radius);
+            self.reveal_around_ai(target_id, radius, owner);
         }
         let target_name = self.galaxy.systems[target_id].name.clone();
         let target_owner = self.galaxy.systems[target_id].owner;
@@ -790,24 +838,25 @@ impl GameState {
     /// Prioritaet: Kolonieschiff (falls keine Flotte eins hat, damit die
     /// KI neutrale Systeme kolonisieren kann), dann Schlachtschiff bei
     /// grosser Flotte, sonst Zerstoerer, sonst Scout.
-    fn ai_economy(&mut self) {
+    fn ai_economy(&mut self, faction: Faction) {
+        let idx = Self::ai_idx(faction);
         let ai_ships: usize = self
             .fleets
             .iter()
-            .filter(|f| f.owner == Faction::Ai)
+            .filter(|f| f.owner == faction)
             .flat_map(|f| f.ships.iter())
             .filter(|s| s.alive())
             .count();
         let ai_has_colony_ship = self
             .fleets
             .iter()
-            .filter(|f| f.owner == Faction::Ai)
+            .filter(|f| f.owner == faction)
             .any(|f| f.ships.iter().any(|s| s.alive() && s.kind == ShipKind::Kolonieschiff));
         let ai_colony_indices: Vec<usize> = self
             .colonies
             .iter()
             .enumerate()
-            .filter(|(_, c)| c.owner == Faction::Ai)
+            .filter(|(_, c)| c.owner == faction)
             .map(|(i, _)| i)
             .collect();
         // Verhindert, dass mehrere Kolonien gleichzeitig ein Kolonieschiff
@@ -815,7 +864,7 @@ impl GameState {
         let mut colony_ship_planned = ai_has_colony_ship;
         // Handelszentrum: nur einmal bauen (gebaut oder in Warteschlange).
         let mut trade_center_planned = self.colonies.iter().any(|c| {
-            c.owner == Faction::Ai
+            c.owner == faction
                 && (c.has_building(BuildingKind::Handelszentrum)
                     || c.queue.iter().any(|q| {
                         matches!(q.item, BuildItem::Building(BuildingKind::Handelszentrum))
@@ -823,7 +872,7 @@ impl GameState {
         });
         // Bodenbatterie: Verteidigung, ebenfalls nur einmal.
         let mut battery_planned = self.colonies.iter().any(|c| {
-            c.owner == Faction::Ai
+            c.owner == faction
                 && (c.has_building(BuildingKind::Bodenbatterie)
                     || c.queue
                         .iter()
@@ -834,46 +883,47 @@ impl GameState {
                 continue;
             }
             let item = if !colony_ship_planned
-                && self.ai_credits >= ShipKind::Kolonieschiff.cost()
+                && self.ai_states[idx].credits >= ShipKind::Kolonieschiff.cost()
             {
                 colony_ship_planned = true;
                 BuildItem::Ship(ShipKind::Kolonieschiff)
-            } else if self.ai_credits >= ShipKind::Schlachtschiff.cost() && ai_ships >= 6 {
+            } else if self.ai_states[idx].credits >= ShipKind::Schlachtschiff.cost() && ai_ships >= 6 {
                 BuildItem::Ship(ShipKind::Schlachtschiff)
             } else if !trade_center_planned
-                && self.ai_credits >= BuildingKind::Handelszentrum.cost() + 40
+                && self.ai_states[idx].credits >= BuildingKind::Handelszentrum.cost() + 40
             {
                 trade_center_planned = true;
                 BuildItem::Building(BuildingKind::Handelszentrum)
             } else if !battery_planned
-                && self.ai_credits >= BuildingKind::Bodenbatterie.cost() + 60
+                && self.ai_states[idx].credits >= BuildingKind::Bodenbatterie.cost() + 60
             {
                 battery_planned = true;
                 BuildItem::Building(BuildingKind::Bodenbatterie)
-            } else if self.ai_credits >= ShipKind::Kreuzer.cost() && ai_ships < 8 {
+            } else if self.ai_states[idx].credits >= ShipKind::Kreuzer.cost() && ai_ships < 8 {
                 BuildItem::Ship(ShipKind::Kreuzer)
-            } else if self.ai_credits >= ShipKind::Bomber.cost() && ai_ships < 8 {
+            } else if self.ai_states[idx].credits >= ShipKind::Bomber.cost() && ai_ships < 8 {
                 BuildItem::Ship(ShipKind::Bomber)
-            } else if self.ai_credits >= ShipKind::Zerstoerer.cost() && ai_ships < 8 {
+            } else if self.ai_states[idx].credits >= ShipKind::Zerstoerer.cost() && ai_ships < 8 {
                 BuildItem::Ship(ShipKind::Zerstoerer)
-            } else if self.ai_credits >= ShipKind::Scout.cost() && ai_ships < 12 {
+            } else if self.ai_states[idx].credits >= ShipKind::Scout.cost() && ai_ships < 12 {
                 BuildItem::Ship(ShipKind::Scout)
             } else {
                 continue;
             };
             self.colonies[ci].add_to_queue(item.clone());
-            self.log.push(format!("KI baut: {}", item.label()));
+            self.log.push(format!("{} baut: {}", faction.label(), item.label()));
         }
     }
 
-    fn ai_turn(&mut self) {
+    fn ai_turn(&mut self, faction: Faction) {
         // Zuerst wirtschaften und forschen, dann Flotten bewegen.
-        self.ai_economy();
-        self.ai_research();
+        let idx = Self::ai_idx(faction);
+        self.ai_economy(faction);
+        self.ai_research(faction);
         let ai_fleets: Vec<u32> = self
             .fleets
             .iter()
-            .filter(|f| f.owner == Faction::Ai && !f.in_transit())
+            .filter(|f| f.owner == faction && !f.in_transit())
             .map(|f| f.id)
             .collect();
         for fid in ai_fleets {
@@ -910,7 +960,7 @@ impl GameState {
                 self.galaxy
                     .systems
                     .iter()
-                    .filter(|s| s.owner == Some(Faction::Player) && self.ai_known[s.id])
+                    .filter(|s| s.owner == Some(Faction::Player) && self.ai_states[idx].known[s.id])
                     .map(|s| s.id)
                     .collect()
             };
@@ -924,14 +974,15 @@ impl GameState {
                     .unwrap_or(std::cmp::Ordering::Equal)
             });
             if let Some(target) = nearest {
-                self.send_fleet(fid, target, self.ai_tech.antrieb);
+                self.send_fleet(fid, target, self.ai_states[idx].tech.antrieb);
             }
         }
     }
 
     /// KI-Forschung: Prioritaet Antrieb, dann Industrie (je 1 Tech pro
     /// Runde). RP werden aus dem KI-Pool abgebucht.
-    fn ai_research(&mut self) {
+    fn ai_research(&mut self, faction: Faction) {
+        let idx = Self::ai_idx(faction);
         let order = [
             TechId::AntriebStufe1,
             TechId::AntriebStufe2,
@@ -940,7 +991,7 @@ impl GameState {
         ];
         for id in order {
             let category = id.category();
-            let current = self.ai_tech.level(category);
+            let current = self.ai_states[idx].tech.level(category);
             if current >= id.level() {
                 continue;
             }
@@ -948,12 +999,12 @@ impl GameState {
                 // Voraussetzungen noch nicht erforscht: aufhoeren.
                 return;
             }
-            if self.ai_rp < id.cost() {
+            if self.ai_states[idx].rp < id.cost() {
                 return;
             }
-            self.ai_rp -= id.cost();
-            self.ai_tech.set_level(category, current + 1);
-            self.log.push(format!("KI erforscht: {}", id.name()));
+            self.ai_states[idx].rp -= id.cost();
+            self.ai_states[idx].tech.set_level(category, current + 1);
+            self.log.push(format!("{} erforscht: {}", faction.label(), id.name()));
             return;
         }
     }
@@ -1480,11 +1531,14 @@ fn ai_action(game: &mut GameState) {
         return;
     }
 
+    // Gegner = alle Schiffe der fremden Fraktion (KI kaempft gegen den
+    // Spieler; generisch gehalten fuer spaetere Fraktionskombis).
+    let me = game.combat.ships[idx].faction;
     let player_ships: Vec<(u32, u32)> = game
         .combat
         .ships
         .iter()
-        .filter(|s| s.alive() && s.faction == Faction::Player)
+        .filter(|s| s.alive() && s.faction != me)
         .map(|s| (s.x, s.y))
         .collect();
     if player_ships.is_empty() {
@@ -3161,7 +3215,7 @@ impl SaveCommand {
 /// Daten ungueltig sind.
 fn replay_save(data: &str) -> Option<GameState> {
     let mut parts = data.split(';');
-    if parts.next()? != "G4X7" {
+    if parts.next()? != "G4X8" {
         return None;
     }
     let seed: u64 = parts.next()?.parse().ok()?;
@@ -3494,10 +3548,10 @@ mod tests {
         let ai_start = game.galaxy.ai_start();
         // KI-Wissen strikt auf ihr Startsystem begrenzen: der Spieler ist
         // damit unbekannt und darf nicht angegriffen werden.
-        game.ai_known = vec![false; game.galaxy.systems.len()];
-        game.ai_known[ai_start] = true;
-        game.ai_known[player_start] = false;
-        game.ai_turn();
+        game.ai_states[0].known = vec![false; game.galaxy.systems.len()];
+        game.ai_states[0].known[ai_start] = true;
+        game.ai_states[0].known[player_start] = false;
+        game.ai_turn(Faction::Ai);
         for f in &game.fleets {
             if f.owner == Faction::Ai && !f.in_transit() {
                 // Flotte darf bleiben, wo sie ist...
@@ -3514,11 +3568,37 @@ mod tests {
         // KI startet mit eigener Kolonie, hat aber kein Kolonieschiff:
         // Expansion geht vor Ruestung.
         assert!(game.colonies.iter().any(|c| c.owner == Faction::Ai));
-        game.ai_credits = 150;
-        game.ai_economy();
+        game.ai_states[0].credits = 150;
+        game.ai_economy(Faction::Ai);
         let colony = game.colonies.iter().find(|c| c.owner == Faction::Ai).unwrap();
         assert_eq!(colony.queue.len(), 1);
         assert_eq!(colony.queue[0].item, BuildItem::Ship(ShipKind::Kolonieschiff));
+    }
+
+    #[test]
+    fn ai2_starts_with_colony_and_fleet() {
+        let game = GameState::new();
+        let ai2_start = game.galaxy.ai2_start();
+        assert_eq!(game.galaxy.systems[ai2_start].owner, Some(Faction::Ai2));
+        assert!(game.colonies.iter().any(|c| c.owner == Faction::Ai2));
+        let fleet = game.fleets.iter().find(|f| f.owner == Faction::Ai2);
+        assert!(fleet.is_some(), "KI 2 startet mit einer Flotte");
+        let fleet = fleet.unwrap();
+        assert_eq!(fleet.system_id, Some(ai2_start));
+        assert!(fleet.ships.iter().all(|s| s.alive()));
+    }
+
+    #[test]
+    fn ai2_economy_queues_colony_ship_when_missing() {
+        let mut game = GameState::new();
+        game.ai_states[1].credits = 150;
+        game.ai_economy(Faction::Ai2);
+        let colony = game.colonies.iter().find(|c| c.owner == Faction::Ai2).unwrap();
+        assert_eq!(colony.queue.len(), 1);
+        assert_eq!(colony.queue[0].item, BuildItem::Ship(ShipKind::Kolonieschiff));
+        // Die erste KI darf unberuehrt bleiben.
+        let other = game.colonies.iter().find(|c| c.owner == Faction::Ai).unwrap();
+        assert!(other.queue.is_empty());
     }
 
     #[test]
@@ -3527,8 +3607,8 @@ mod tests {
         // Kolonieschiff vorhanden; knapp bei Credits (kein Handelszentrum
         // finanzierbar) -> naechster Schritt ist der Zerstoerer.
         game.fleets[1].ships.push(Ship::new(ShipKind::Kolonieschiff));
-        game.ai_credits = 145;
-        game.ai_economy();
+        game.ai_states[0].credits = 145;
+        game.ai_economy(Faction::Ai);
         let colony = game.colonies.iter().find(|c| c.owner == Faction::Ai).unwrap();
         assert_eq!(colony.queue[0].item, BuildItem::Ship(ShipKind::Zerstoerer));
     }
@@ -3539,8 +3619,8 @@ mod tests {
         game.fleets[1].ships.push(Ship::new(ShipKind::Kolonieschiff));
         // Genug Credits fuer Handelszentrum (110 + 40 Puffer) -> Wirtschaft
         // geht dem Kriegsbau vor.
-        game.ai_credits = 200;
-        game.ai_economy();
+        game.ai_states[0].credits = 200;
+        game.ai_economy(Faction::Ai);
         let colony = game.colonies.iter().find(|c| c.owner == Faction::Ai).unwrap();
         assert_eq!(
             colony.queue[0].item,
@@ -3553,8 +3633,8 @@ mod tests {
         let mut game = GameState::new();
         game.fleets[1].ships.push(Ship::new(ShipKind::Kolonieschiff));
         // Runde 1: Handelszentrum.
-        game.ai_credits = 200;
-        game.ai_economy();
+        game.ai_states[0].credits = 200;
+        game.ai_economy(Faction::Ai);
         let idx = game
             .colonies
             .iter()
@@ -3567,8 +3647,8 @@ mod tests {
         // Runde 2: Handelszentrum gilt als fertig -> Bodenbatterie.
         game.colonies[idx].queue.clear();
         game.colonies[idx].buildings.push(BuildingKind::Handelszentrum);
-        game.ai_credits = 200;
-        game.ai_economy();
+        game.ai_states[0].credits = 200;
+        game.ai_economy(Faction::Ai);
         assert_eq!(
             game.colonies[idx].queue[0].item,
             BuildItem::Building(BuildingKind::Bodenbatterie)
@@ -3583,8 +3663,8 @@ mod tests {
         for _ in 0..6 {
             game.fleets[1].ships.push(Ship::new(ShipKind::Zerstoerer));
         }
-        game.ai_credits = 400;
-        game.ai_economy();
+        game.ai_states[0].credits = 400;
+        game.ai_economy(Faction::Ai);
         let colony = game.colonies.iter().find(|c| c.owner == Faction::Ai).unwrap();
         assert_eq!(colony.queue[0].item, BuildItem::Ship(ShipKind::Schlachtschiff));
     }
@@ -3608,7 +3688,7 @@ mod tests {
                     .unwrap_or(std::cmp::Ordering::Equal)
             })
             .expect("neutrale Systeme vorhanden");
-        game.ai_turn();
+        game.ai_turn(Faction::Ai);
         let ai_fleet = game.fleets.iter().find(|f| f.owner == Faction::Ai).unwrap();
         assert_eq!(ai_fleet.target_id, Some(nearest_neutral));
         assert!(ai_fleet.in_transit());
@@ -3752,14 +3832,14 @@ mod tests {
     #[test]
     fn ai_researches_drive_then_industry() {
         let mut game = GameState::new();
-        game.ai_rp = 500;
-        game.ai_research();
-        assert_eq!(game.ai_tech.antrieb, 1);
-        assert_eq!(game.ai_tech.industrie, 0);
-        game.ai_research();
-        assert_eq!(game.ai_tech.antrieb, 2);
-        game.ai_research();
-        assert_eq!(game.ai_tech.industrie, 1);
+        game.ai_states[0].rp = 500;
+        game.ai_research(Faction::Ai);
+        assert_eq!(game.ai_states[0].tech.antrieb, 1);
+        assert_eq!(game.ai_states[0].tech.industrie, 0);
+        game.ai_research(Faction::Ai);
+        assert_eq!(game.ai_states[0].tech.antrieb, 2);
+        game.ai_research(Faction::Ai);
+        assert_eq!(game.ai_states[0].tech.industrie, 1);
     }
 
     #[test]
@@ -3771,7 +3851,7 @@ mod tests {
             .filter(|c| c.owner == Faction::Ai)
             .map(|c| (c.credits_per_turn(0), c.rp_per_turn()))
             .fold((0, 0), |(ac, ar), (c, r)| (ac + c, ar + r));
-        let (got_c, got_r) = game.ai_income();
+        let (got_c, got_r) = game.ai_income(Faction::Ai);
         assert_eq!(got_c, expected_c);
         assert_eq!(got_r, expected_r);
         assert!(got_c > 0);
@@ -3951,13 +4031,16 @@ mod tests {
     #[test]
     fn replay_rejects_garbage() {
         assert!(replay_save("nicht einmal ein Spielstand").is_none());
-        assert!(replay_save("G4X7;abc;").is_none());
-        assert!(replay_save("G4X7;123;X").is_none());
+        assert!(replay_save("G4X8;abc;").is_none());
+        assert!(replay_save("G4X8;123;X").is_none());
         // Altformate (G4X1..G4X4) werden bewusst abgelehnt: die Bau-Codes
         // und Kampf-Regeln haben sich geaendert.
         assert!(replay_save("G4X1;123;E").is_none());
         assert!(replay_save("G4X2;123;E").is_none());
         assert!(replay_save("G4X3;123;E").is_none());
         assert!(replay_save("G4X4;123;E").is_none());
+        assert!(replay_save("G4X5;123;E").is_none());
+        assert!(replay_save("G4X6;123;E").is_none());
+        assert!(replay_save("G4X7;123;E").is_none());
     }
 }

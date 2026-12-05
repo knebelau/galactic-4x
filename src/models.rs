@@ -124,6 +124,8 @@ pub struct Planet {
 pub enum Faction {
     Player,
     Ai,
+    /// Zweite KI-Fraktion (MoO2: mehrere Volker in einer Galaxie).
+    Ai2,
 }
 
 impl Faction {
@@ -131,6 +133,7 @@ impl Faction {
         match self {
             Faction::Player => "Spieler",
             Faction::Ai => "KI",
+            Faction::Ai2 => "KI 2",
         }
     }
 
@@ -138,6 +141,7 @@ impl Faction {
         match self {
             Faction::Player => Color::new(0.35, 0.95, 0.55, 1.0),
             Faction::Ai => Color::new(0.95, 0.35, 0.30, 1.0),
+            Faction::Ai2 => Color::new(0.72, 0.40, 0.95, 1.0),
         }
     }
 }
