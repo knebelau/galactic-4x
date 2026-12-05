@@ -433,7 +433,7 @@ impl GameState {
 
     /// Serialisiert den Spielstand: Header + Seed + Befehle.
     fn to_save_string(&self) -> String {
-        let mut out = String::from("G4X2;");
+        let mut out = String::from("G4X3;");
         out.push_str(&self.seed.to_string());
         out.push(';');
         let cmds: Vec<String> = self.history.iter().map(|c| c.encode()).collect();
@@ -1378,6 +1378,16 @@ fn combat_click(game: &mut GameState, mx: f32, my: f32) {
         }
     }
 
+    // Ruezug (Spieler): Flotte zieht sich zurueck.
+    if !game.combat.is_over() && game.combat.current_is_player() {
+        let retreat_btn = Button::new(sw - 400.0, sh - 60.0, 180.0, 42.0, "Zurueichen");
+        if retreat_btn.contains(mx, my) {
+            game.record(SaveCommand::CombatRetreat);
+            retreat_combat(game);
+            return;
+        }
+    }
+
     let btn = Button::new(sw - 200.0, sh - 60.0, 180.0, 42.0, "Ende Runde");
     if btn.contains(mx, my) {
         game.combat.end_turn();
@@ -1466,6 +1476,70 @@ fn ai_action(game: &mut GameState) {
         game.combat.move_current(tx, ty);
     }
     game.combat.end_turn();
+}
+
+/// Der Spieler bricht den Kampf ab: Die eigenen Schiffe kehren in ihr
+/// Heimatsystem zurueck; der Systemeigentuemer bleibt unveraendert.
+fn retreat_combat(game: &mut GameState) {
+    if game.combat.is_over() || !game.combat.current_is_player() {
+        return;
+    }
+    let system_id = game.combat.system_id;
+    let player_fleet_id = game.combat.player_fleet_id;
+    let enemy_fleet_id = game.combat.enemy_fleet_id;
+    // Ruezug-Ziel:heimatische Kolonie (Rueckzug ins Mutterhaus), notfalls
+    // das aktuelle System.
+    let retreat_home = game
+        .colonies
+        .iter()
+        .find(|c| c.owner == Faction::Player)
+        .map(|c| c.system_id);
+    let surviving_player: Vec<CombatShip> = game
+        .combat
+        .ships
+        .iter()
+        .filter(|s| s.alive() && s.faction == Faction::Player)
+        .cloned()
+        .collect();
+    let surviving_enemy: Vec<CombatShip> = game
+        .combat
+        .ships
+        .iter()
+        .filter(|s| s.alive() && s.faction == Faction::Ai)
+        .cloned()
+        .collect();
+    if let Some(fleet) = game.fleets.iter_mut().find(|f| f.id == player_fleet_id) {
+        fleet.ships = surviving_player
+            .iter()
+            .map(|s| Ship {
+                kind: s.kind,
+                hull: s.hull,
+                shields: s.shields,
+            })
+            .collect();
+        fleet.system_id = retreat_home.or(Some(fleet.origin_id));
+        fleet.target_id = None;
+        fleet.turns_left = 0;
+    }
+    if let Some(fleet) = game.fleets.iter_mut().find(|f| f.id == enemy_fleet_id) {
+        fleet.ships = surviving_enemy
+            .iter()
+            .map(|s| Ship {
+                kind: s.kind,
+                hull: s.hull,
+                shields: s.shields,
+            })
+            .collect();
+        // Der Verteidiger haelt seine Position im System.
+    }
+    game.fleets.retain(|f| f.ship_count() > 0 || f.in_transit());
+    game.combat.deactivate();
+    game.screen = Screen::Galaxy;
+    game.selected_fleet = None;
+    game.selected_system = Some(system_id);
+    game.log
+        .push("Kampf abgebrochen - Flotte zieht sich zurueck.".to_string());
+    game.trim_log();
 }
 
 fn finish_combat(game: &mut GameState) {
@@ -2768,6 +2842,12 @@ fn draw_combat(game: &GameState, mx: f32, my: f32) {
         }
     }
 
+    // Ruezug (Spieler)
+    if !game.combat.is_over() && game.combat.current_is_player() {
+        let retreat_btn = Button::new(sw - 400.0, sh - 60.0, 180.0, 42.0, "Zurueichen");
+        draw_button(&retreat_btn, (mx, my));
+    }
+
     // Ende Runde
     if !game.combat.is_over() {
         let btn = Button::new(sw - 200.0, sh - 60.0, 180.0, 42.0, "Ende Runde");
@@ -2816,6 +2896,7 @@ enum SaveCommand {
     CombatWeapon { weapon: WeaponKind },
     CombatFire { target: usize },
     CombatMove { x: u32, y: u32 },
+    CombatRetreat,
     CombatFinish,
 }
 
@@ -2873,6 +2954,7 @@ impl SaveCommand {
             }
             SaveCommand::CombatFire { target } => format!("F{}", target),
             SaveCommand::CombatMove { x, y } => format!("V{}:{}", x, y),
+            SaveCommand::CombatRetreat => "R".to_string(),
             SaveCommand::CombatFinish => "Z".to_string(),
         }
     }
@@ -2934,6 +3016,7 @@ impl SaveCommand {
                 let (x, y) = pair()?;
                 Some(SaveCommand::CombatMove { x, y })
             }
+            'R' => Some(SaveCommand::CombatRetreat),
             'Z' => Some(SaveCommand::CombatFinish),
             _ => None,
         }
@@ -2944,7 +3027,7 @@ impl SaveCommand {
 /// Daten ungueltig sind.
 fn replay_save(data: &str) -> Option<GameState> {
     let mut parts = data.split(';');
-    if parts.next()? != "G4X2" {
+    if parts.next()? != "G4X3" {
         return None;
     }
     let seed: u64 = parts.next()?.parse().ok()?;
@@ -2990,6 +3073,7 @@ fn apply_save_command(game: &mut GameState, cmd: SaveCommand) {
                 game.combat.end_turn();
             }
         }
+        SaveCommand::CombatRetreat => retreat_combat(game),
         SaveCommand::CombatFinish => finish_combat(game),
     }
     // KI-Aktionen im Kampf laufen automatisch (wie im Hauptloop).
@@ -3369,6 +3453,52 @@ mod tests {
     }
 
     #[test]
+    fn combat_retreat_sends_fleet_home() {
+        let mut game = GameState::new();
+        let ai_start = game.galaxy.ai_start();
+        game.fleets.retain(|f| f.owner == Faction::Player);
+        // Ueberlegene Streitmacht, damit der Kampf deterministisch
+        // lang genug laeuft, um den Rueugzug des Spielers zu testen.
+        game.fleets[0].ships.push(Ship::new(ShipKind::Schlachtschiff));
+        game.fleets[0].ships.push(Ship::new(ShipKind::Schlachtschiff));
+        game.send_fleet(1, ai_start, 0);
+        for f in &mut game.fleets {
+            if f.in_transit() {
+                f.turns_left = 1;
+            }
+        }
+        game.end_turn();
+        assert!(game.combat.active);
+        // Falls die KI im Initiative-Takt gerade am Zug ist: bis zum
+        // Spieler-Zug vorspulen, dann ruezug.
+        while !game.combat.is_over() {
+            let is_ai = game
+                .combat
+                .current_ship()
+                .map(|s| s.faction == Faction::Ai)
+                .unwrap_or(false);
+            if !is_ai {
+                break;
+            }
+            ai_action(&mut game);
+        }
+        retreat_combat(&mut game);
+        assert!(!game.combat.active);
+        assert_eq!(game.screen, Screen::Galaxy);
+        // Spielerflotte ist zurueck in der eigenen Mutterkolonie.
+        let home = game
+            .colonies
+            .iter()
+            .find(|c| c.owner == Faction::Player)
+            .map(|c| c.system_id)
+            .unwrap();
+        let f = game.fleets.iter().find(|f| f.id == 1).unwrap();
+        assert_eq!(f.system_id, Some(home));
+        // Systemeigentuemer bleibt unveraendert (kein Eroberungs-Effekt).
+        assert_eq!(game.galaxy.systems[ai_start].owner, Some(Faction::Ai));
+    }
+
+    #[test]
     fn garrison_defends_colony_without_defender_fleet() {
         let mut game = GameState::new();
         // KI-Verteidigungsflotte entfernen -> Kolonie steht ohne Flotte da.
@@ -3545,6 +3675,7 @@ mod tests {
             SaveCommand::CombatWeapon { weapon: WeaponKind::Raketen },
             SaveCommand::CombatFire { target: 4 },
             SaveCommand::CombatMove { x: 2, y: 5 },
+            SaveCommand::CombatRetreat,
             SaveCommand::CombatFinish,
         ];
         for cmd in &cmds {
@@ -3600,10 +3731,11 @@ mod tests {
     #[test]
     fn replay_rejects_garbage() {
         assert!(replay_save("nicht einmal ein Spielstand").is_none());
-        assert!(replay_save("G4X2;abc;").is_none());
-        assert!(replay_save("G4X2;123;X").is_none());
-        // Altformat (G4X1) wird bewusst abgelehnt: die Bau-Codes haben
-        // sich geaendert, ein stilles Missverstaendnis waere gefaehrlich.
+        assert!(replay_save("G4X3;abc;").is_none());
+        assert!(replay_save("G4X3;123;X").is_none());
+        // Altformat (G4X1/G4X2) wird bewusst abgelehnt: die Bau-Codes
+        // und Kampf-Regeln haben sich geaendert.
         assert!(replay_save("G4X1;123;E").is_none());
+        assert!(replay_save("G4X2;123;E").is_none());
     }
 }
