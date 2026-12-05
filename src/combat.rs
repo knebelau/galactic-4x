@@ -370,15 +370,19 @@ impl CombatState {
         let dmg = (attack as f64 * weapons_mult).round() as i32;
 
         // Laser: Schilde absorbieren zuerst. Raketen: durchdringen die
-        // Schilde und treffen direkt auf die Huelle (MoO2-Regel).
+        // Schilde und treffen direkt auf die Huelle (MoO2-Regel). Ein
+        // Bomber ignoriert Schilde immer (unabhaengig von der Waffe).
+        let attacker_kind = self.ships[idx].kind;
+        let bypass_shields = attacker_kind == ShipKind::Bomber;
         match weapon {
-            WeaponKind::Laser => self.apply_damage(target_idx, dmg),
-            WeaponKind::Raketen => self.damage_hull(target_idx, dmg),
+            WeaponKind::Laser if !bypass_shields => self.apply_damage(target_idx, dmg),
+            _ => self.damage_hull(target_idx, dmg),
         }
         let mut total = dmg;
 
         // Raketen: Gegner in Manhattan-Distanz <= 1 um das Ziel bekommen 50%
-        if weapon == WeaponKind::Raketen {
+        // (Bomber fliegen single-target, keine AOE).
+        if weapon == WeaponKind::Raketen && !bypass_shields {
             let target_faction = self.ships[target_idx].faction;
             let tx = self.ships[target_idx].x;
             let ty = self.ships[target_idx].y;
@@ -586,6 +590,27 @@ mod tests {
         // Schilde bleiben unangetastet, Hull sinkt direkt.
         assert_eq!(cs.ships[1].shields, shields_before);
         assert!(cs.ships[1].hull < cs.ships[1].max_hull);
+    }
+
+    #[test]
+    fn bomber_ignores_shields_and_has_no_aoe() {
+        let mut cs = CombatState::new();
+        cs.ships = vec![
+            CombatShip::new(1, Faction::Player, ShipKind::Bomber, 0, 4),
+            CombatShip::new(2, Faction::Ai, ShipKind::Zerstoerer, 1, 4),
+            CombatShip::new(3, Faction::Ai, ShipKind::Scout, 1, 5),
+        ];
+        cs.active = true;
+        cs.turn_order = vec![0];
+        cs.current_idx = 0;
+        cs.round = 1;
+        let shields_before = cs.ships[1].shields;
+        cs.fire_at(1, 0, WeaponKind::Laser);
+        // Bomber ignoriert Schilde ...
+        assert_eq!(cs.ships[1].shields, shields_before);
+        assert!(cs.ships[1].hull < cs.ships[1].max_hull);
+        // ... und hat keine AOE: Nachbar bleibt unverletzt.
+        assert_eq!(cs.ships[2].hull, cs.ships[2].max_hull);
     }
 
     #[test]

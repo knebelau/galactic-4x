@@ -167,6 +167,9 @@ pub enum ShipKind {
     Kreuzer,
     /// Schweres Kampfschiff: viel Huelle, starke Waffen, langsam im Bau.
     Schlachtschiff,
+    /// Billiger Bomber: ignoriert Schilde (trifft direkt die Huelle),
+    /// aber nur ein Ziel und keine AOE.
+    Bomber,
 }
 
 impl ShipKind {
@@ -177,6 +180,7 @@ impl ShipKind {
             ShipKind::Zerstoerer => "Zerstoerer",
             ShipKind::Kreuzer => "Kreuzer",
             ShipKind::Schlachtschiff => "Schlachtschiff",
+            ShipKind::Bomber => "Bomber",
         }
     }
 
@@ -187,6 +191,7 @@ impl ShipKind {
             ShipKind::Zerstoerer => 60,
             ShipKind::Kreuzer => 100,
             ShipKind::Schlachtschiff => 140,
+            ShipKind::Bomber => 60,
         }
     }
 
@@ -197,6 +202,7 @@ impl ShipKind {
             ShipKind::Zerstoerer => 40,
             ShipKind::Kreuzer => 30,
             ShipKind::Schlachtschiff => 50,
+            ShipKind::Bomber => 10,
         }
     }
 
@@ -207,6 +213,7 @@ impl ShipKind {
             ShipKind::Zerstoerer => 12,
             ShipKind::Kreuzer => 17,
             ShipKind::Schlachtschiff => 22,
+            ShipKind::Bomber => 24,
         }
     }
 
@@ -217,6 +224,7 @@ impl ShipKind {
             ShipKind::Zerstoerer => 140,
             ShipKind::Kreuzer => 220,
             ShipKind::Schlachtschiff => 300,
+            ShipKind::Bomber => 160,
         }
     }
 
@@ -227,6 +235,7 @@ impl ShipKind {
             ShipKind::Zerstoerer => 3,
             ShipKind::Kreuzer => 3,
             ShipKind::Schlachtschiff => 4,
+            ShipKind::Bomber => 3,
         }
     }
 
@@ -237,6 +246,7 @@ impl ShipKind {
             ShipKind::Zerstoerer => 8,
             ShipKind::Kreuzer => 7,
             ShipKind::Schlachtschiff => 6,
+            ShipKind::Bomber => 5,
         }
     }
 
@@ -247,6 +257,7 @@ impl ShipKind {
             ShipKind::Zerstoerer => 1,
             ShipKind::Kreuzer => 2,
             ShipKind::Schlachtschiff => 1,
+            ShipKind::Bomber => 2,
         }
     }
 
@@ -257,6 +268,7 @@ impl ShipKind {
             ShipKind::Zerstoerer => 4,
             ShipKind::Kreuzer => 4,
             ShipKind::Schlachtschiff => 5,
+            ShipKind::Bomber => 3,
         }
     }
 }

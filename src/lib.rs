@@ -433,7 +433,7 @@ impl GameState {
 
     /// Serialisiert den Spielstand: Header + Seed + Befehle.
     fn to_save_string(&self) -> String {
-        let mut out = String::from("G4X3;");
+        let mut out = String::from("G4X4;");
         out.push_str(&self.seed.to_string());
         out.push(';');
         let cmds: Vec<String> = self.history.iter().map(|c| c.encode()).collect();
@@ -852,6 +852,8 @@ impl GameState {
                 BuildItem::Building(BuildingKind::Bodenbatterie)
             } else if self.ai_credits >= ShipKind::Kreuzer.cost() && ai_ships < 8 {
                 BuildItem::Ship(ShipKind::Kreuzer)
+            } else if self.ai_credits >= ShipKind::Bomber.cost() && ai_ships < 8 {
+                BuildItem::Ship(ShipKind::Bomber)
             } else if self.ai_credits >= ShipKind::Zerstoerer.cost() && ai_ships < 8 {
                 BuildItem::Ship(ShipKind::Zerstoerer)
             } else if self.ai_credits >= ShipKind::Scout.cost() && ai_ships < 12 {
@@ -1080,12 +1082,13 @@ fn colony_panel_layout(game: &GameState) -> Option<ColonyPanelLayout> {
         BuildItem::Ship(ShipKind::Zerstoerer),
         BuildItem::Ship(ShipKind::Kreuzer),
         BuildItem::Ship(ShipKind::Schlachtschiff),
+        BuildItem::Ship(ShipKind::Bomber),
     ];
     let mut build_rects = Vec::new();
     for (i, item) in items.into_iter().enumerate() {
         build_rects.push((cx, build_start_y + i as f32 * 24.0, cw, 22.0, item));
     }
-    let close = Button::new(cx, build_start_y + 10.0 * 24.0 + 6.0, cw, 30.0, "Schließen");
+    let close = Button::new(cx, build_start_y + 11.0 * 24.0 + 6.0, cw, 30.0, "Schliessen");
 
     Some(ColonyPanelLayout {
         cx,
@@ -1342,7 +1345,7 @@ fn tech_tree_rects(sw: f32) -> Vec<(TechId, f32, f32, f32, f32)> {
 
 fn tech_tree_click(game: &mut GameState, mx: f32, my: f32) {
     let sw = screen_width();
-    let close = Button::new(sw - 120.0, 10.0, 100.0, 32.0, "Schließen");
+    let close = Button::new(sw - 120.0, 10.0, 100.0, 32.0, "Schliessen");
     if close.contains(mx, my) {
         game.screen = Screen::Galaxy;
         return;
@@ -2617,6 +2620,27 @@ fn draw_ship_sprite(cx: f32, cy: f32, s: f32, kind: ShipKind, color: Color, faci
             draw_circle(mx(-s * 1.2), cy - s * 0.2, s * 0.16, Color::new(0.4, 0.8, 1.0, 0.8));
             draw_circle(mx(-s * 1.2), cy + s * 0.2, s * 0.16, Color::new(0.4, 0.8, 1.0, 0.8));
         }
+        ShipKind::Bomber => {
+            // Kompakter Rumpf mit Bombenschacht + spitzen Fluegeln
+            let p0 = Vec2::new(mx(s * 1.15), cy);
+            let p1 = Vec2::new(cx - s * 0.2, cy - s * 0.85);
+            let p2 = Vec2::new(cx - s * 0.9, cy - s * 0.3);
+            let p3 = Vec2::new(cx - s * 0.9, cy + s * 0.3);
+            let p4 = Vec2::new(cx - s * 0.2, cy + s * 0.85);
+            draw_triangle(p0, p1, p2, dark);
+            draw_triangle(p0, p4, p3, dark);
+            draw_triangle(p0, p2, p3, color);
+            draw_line(p0.x, p0.y, p1.x, p1.y, 1.0, WHITE);
+            draw_line(p0.x, p0.y, p4.x, p4.y, 1.0, WHITE);
+            // Bombenschacht
+            draw_rectangle(cx - s * 0.35, cy - s * 0.18, s * 0.5, s * 0.36, dark);
+            draw_rectangle_lines(cx - s * 0.35, cy - s * 0.18, s * 0.5, s * 0.36, 1.0, WHITE);
+            // Cockpit
+            draw_circle(cx + s * 0.45, cy, s * 0.12, Color::new(1.0, 0.85, 0.4, 0.9));
+            // Antriebe
+            draw_circle(mx(-s * 0.95), cy - s * 0.18, s * 0.14, Color::new(1.0, 0.6, 0.3, 0.8));
+            draw_circle(mx(-s * 0.95), cy + s * 0.18, s * 0.14, Color::new(1.0, 0.6, 0.3, 0.8));
+        }
     }
 }
 
@@ -2935,6 +2959,7 @@ fn ship_kind_code(kind: ShipKind) -> u8 {
         ShipKind::Zerstoerer => 2,
         ShipKind::Kreuzer => 4,
         ShipKind::Schlachtschiff => 3,
+        ShipKind::Bomber => 10,
     }
 }
 
@@ -2945,6 +2970,7 @@ fn ship_kind_from_code(code: u8) -> Option<ShipKind> {
         2 => Some(ShipKind::Zerstoerer),
         3 => Some(ShipKind::Schlachtschiff),
         4 => Some(ShipKind::Kreuzer),
+        10 => Some(ShipKind::Bomber),
         _ => None,
     }
 }
@@ -3055,7 +3081,7 @@ impl SaveCommand {
 /// Daten ungueltig sind.
 fn replay_save(data: &str) -> Option<GameState> {
     let mut parts = data.split(';');
-    if parts.next()? != "G4X3" {
+    if parts.next()? != "G4X4" {
         return None;
     }
     let seed: u64 = parts.next()?.parse().ok()?;
@@ -3731,6 +3757,10 @@ mod tests {
             SaveCommand::CombatFire { target: 4 },
             SaveCommand::CombatMove { x: 2, y: 5 },
             SaveCommand::CombatRetreat,
+            SaveCommand::QueueBuild {
+                colony: 0,
+                item: BuildItem::Ship(ShipKind::Bomber),
+            },
             SaveCommand::CombatFinish,
         ];
         for cmd in &cmds {
@@ -3786,11 +3816,12 @@ mod tests {
     #[test]
     fn replay_rejects_garbage() {
         assert!(replay_save("nicht einmal ein Spielstand").is_none());
-        assert!(replay_save("G4X3;abc;").is_none());
-        assert!(replay_save("G4X3;123;X").is_none());
-        // Altformat (G4X1/G4X2) wird bewusst abgelehnt: die Bau-Codes
-        // und Kampf-Regeln haben sich geaendert.
+        assert!(replay_save("G4X4;abc;").is_none());
+        assert!(replay_save("G4X4;123;X").is_none());
+        // Altformate (G4X1/G4X2/G4X3) werden bewusst abgelehnt: die
+        // Bau-Codes und Kampf-Regeln haben sich geaendert.
         assert!(replay_save("G4X1;123;E").is_none());
         assert!(replay_save("G4X2;123;E").is_none());
+        assert!(replay_save("G4X3;123;E").is_none());
     }
 }
