@@ -483,7 +483,7 @@ impl GameState {
             let owner = self.colonies[i].owner;
             let colony = &mut self.colonies[i];
             // Bevoelkerungswachstum (Nahrung >= 2)
-            if colony.farming >= 2 && colony.population < 12 {
+            if colony.farming >= 2 && colony.population < 16 {
                 colony.population += 1;
                 colony.farming += 1;
             }
@@ -519,6 +519,11 @@ impl GameState {
             BuildItem::Building(kind) => {
                 self.colonies[colony_idx].buildings.push(kind);
                 self.log.push(format!("{} errichtet in {}", kind.label(), system_name));
+                // Sensorarray (Spieler): Systemgebiet beim Fertigstellen
+                // aufleuchten lassen.
+                if kind == BuildingKind::Sensorarray && owner == Faction::Player {
+                    self.reveal_around(system_id, SENSOR_RADIUS_LOCAL);
+                }
             }
             BuildItem::Ship(kind) => {
                 let fleet_id = self
@@ -585,7 +590,19 @@ impl GameState {
             let arriving = self.fleets.iter().find(|f| f.id == fleet_id).cloned();
             let defending = self.fleets.iter().find(|f| f.id == def_id).cloned();
             if let (Some(a), Some(d)) = (arriving, defending) {
-                self.combat.activate(target_id, &a, &d);
+                // Bodenbatterie des Verteidigers: +15 Schilde (MoO2-Treue).
+                let bonus = if self.colonies.iter().any(
+                    |c| {
+                        c.system_id == target_id
+                            && c.owner == d.owner
+                            && c.has_building(BuildingKind::Bodenbatterie)
+                    },
+                ) {
+                    15
+                } else {
+                    0
+                };
+                self.combat.activate(target_id, &a, &d, bonus);
                 self.screen = Screen::Combat;
                 self.log.push(format!("Kampf ausgelöst in {}", target_name));
                 return true;
@@ -678,6 +695,14 @@ impl GameState {
         // Verhindert, dass mehrere Kolonien gleichzeitig ein Kolonieschiff
         // in die Warteschlange stellen.
         let mut colony_ship_planned = ai_has_colony_ship;
+        // Handelszentrum: nur einmal bauen (gebaut oder in Warteschlange).
+        let mut trade_center_planned = self.colonies.iter().any(|c| {
+            c.owner == Faction::Ai
+                && (c.has_building(BuildingKind::Handelszentrum)
+                    || c.queue.iter().any(|q| {
+                        matches!(q.item, BuildItem::Building(BuildingKind::Handelszentrum))
+                    }))
+        });
         for ci in ai_colony_indices {
             if !self.colonies[ci].queue.is_empty() {
                 continue;
@@ -689,6 +714,11 @@ impl GameState {
                 BuildItem::Ship(ShipKind::Kolonieschiff)
             } else if self.ai_credits >= ShipKind::Schlachtschiff.cost() && ai_ships >= 6 {
                 BuildItem::Ship(ShipKind::Schlachtschiff)
+            } else if !trade_center_planned
+                && self.ai_credits >= BuildingKind::Handelszentrum.cost() + 40
+            {
+                trade_center_planned = true;
+                BuildItem::Building(BuildingKind::Handelszentrum)
             } else if self.ai_credits >= ShipKind::Zerstoerer.cost() && ai_ships < 8 {
                 BuildItem::Ship(ShipKind::Zerstoerer)
             } else if self.ai_credits >= ShipKind::Scout.cost() && ai_ships < 12 {
@@ -873,10 +903,13 @@ fn colony_panel_layout(game: &GameState) -> Option<ColonyPanelLayout> {
     let queue_y = y0 + 196.0;
     let queue_start_y = y0 + 224.0;
     let build_header_y = y0 + 350.0;
-    let build_start_y = y0 + 378.0;
+    let build_start_y = y0 + 376.0;
     let items = vec![
         BuildItem::Building(BuildingKind::Fabrik),
         BuildItem::Building(BuildingKind::Forschungslabor),
+        BuildItem::Building(BuildingKind::Sensorarray),
+        BuildItem::Building(BuildingKind::Bodenbatterie),
+        BuildItem::Building(BuildingKind::Handelszentrum),
         BuildItem::Ship(ShipKind::Scout),
         BuildItem::Ship(ShipKind::Kolonieschiff),
         BuildItem::Ship(ShipKind::Zerstoerer),
@@ -884,9 +917,9 @@ fn colony_panel_layout(game: &GameState) -> Option<ColonyPanelLayout> {
     ];
     let mut build_rects = Vec::new();
     for (i, item) in items.into_iter().enumerate() {
-        build_rects.push((cx, build_start_y + i as f32 * 30.0, cw, 26.0, item));
+        build_rects.push((cx, build_start_y + i as f32 * 26.0, cw, 23.0, item));
     }
-    let close = Button::new(cx, build_start_y + 6.0 * 30.0 + 8.0, cw, 30.0, "Schließen");
+    let close = Button::new(cx, build_start_y + 9.0 * 26.0 + 6.0, cw, 30.0, "Schließen");
 
     Some(ColonyPanelLayout {
         cx,
@@ -1993,13 +2026,13 @@ fn draw_colony_panel(game: &GameState, mx: f32, my: f32) {
         let border = if hover { GOLD } else { PANEL_BORDER };
         draw_rectangle_lines(*bx, *by, *bw, *bh, 1.0, border);
         let label = item.label();
-        draw_text_shadow(bx + 10.0, by + 17.0, 12.0, label, TEXT);
+        draw_text_shadow(bx + 10.0, by + 16.0, 11.5, label, TEXT);
         let cost_text = format!("{} BC", item.cost());
-        let cost_w = text_width(&cost_text, 11.0);
+        let cost_w = text_width(&cost_text, 10.5);
         draw_text_shadow(
             bx + bw - cost_w - 10.0,
-            by + 17.0,
-            11.0,
+            by + 16.0,
+            10.5,
             &cost_text,
             GOLD_DIM,
         );
@@ -2501,6 +2534,9 @@ impl SaveCommand {
                 let code = match item {
                     BuildItem::Building(BuildingKind::Fabrik) => 4,
                     BuildItem::Building(BuildingKind::Forschungslabor) => 5,
+                    BuildItem::Building(BuildingKind::Sensorarray) => 6,
+                    BuildItem::Building(BuildingKind::Bodenbatterie) => 7,
+                    BuildItem::Building(BuildingKind::Handelszentrum) => 8,
                     BuildItem::Ship(kind) => ship_kind_code(*kind),
                 };
                 format!("B{}:{}", colony, code)
@@ -2545,6 +2581,9 @@ impl SaveCommand {
                 let item = match code {
                     4 => BuildItem::Building(BuildingKind::Fabrik),
                     5 => BuildItem::Building(BuildingKind::Forschungslabor),
+                    6 => BuildItem::Building(BuildingKind::Sensorarray),
+                    7 => BuildItem::Building(BuildingKind::Bodenbatterie),
+                    8 => BuildItem::Building(BuildingKind::Handelszentrum),
                     c => BuildItem::Ship(ship_kind_from_code(c as u8)?),
                 };
                 Some(SaveCommand::QueueBuild { colony: colony as usize, item })
@@ -2929,12 +2968,28 @@ mod tests {
     #[test]
     fn ai_economy_prefers_destroyer_with_colony_ship() {
         let mut game = GameState::new();
-        // Kolonieschiff vorhanden -> naechster Schritt ist der Zerstoerer.
+        // Kolonieschiff vorhanden; knapp bei Credits (kein Handelszentrum
+        // finanzierbar) -> naechster Schritt ist der Zerstoerer.
         game.fleets[1].ships.push(Ship::new(ShipKind::Kolonieschiff));
-        game.ai_credits = 150;
+        game.ai_credits = 145;
         game.ai_economy();
         let colony = game.colonies.iter().find(|c| c.owner == Faction::Ai).unwrap();
         assert_eq!(colony.queue[0].item, BuildItem::Ship(ShipKind::Zerstoerer));
+    }
+
+    #[test]
+    fn ai_economy_builds_trade_center_when_affordable() {
+        let mut game = GameState::new();
+        game.fleets[1].ships.push(Ship::new(ShipKind::Kolonieschiff));
+        // Genug Credits fuer Handelszentrum (110 + 40 Puffer) -> Wirtschaft
+        // geht dem Kriegsbau vor.
+        game.ai_credits = 200;
+        game.ai_economy();
+        let colony = game.colonies.iter().find(|c| c.owner == Faction::Ai).unwrap();
+        assert_eq!(
+            colony.queue[0].item,
+            BuildItem::Building(BuildingKind::Handelszentrum)
+        );
     }
 
     #[test]

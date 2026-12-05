@@ -137,10 +137,17 @@ impl CombatState {
         }
     }
 
-    /// Startet den Kampf zwischen zwei Flotten.
+    /// Startet den Kampf zwischen zwei Flotten. `defender_shield_bonus`
+    /// (z. B. Bodenbatterie) wird den Verteidiger-Schiffen gutgeschrieben.
     /// Die Faktion jedes Schiffs folgt der Faktion seiner Flotte;
     /// Spieler-Schiffe erscheinen links, KI-Schiffe rechts.
-    pub fn activate(&mut self, system_id: usize, arriving: &Fleet, defending: &Fleet) {
+    pub fn activate(
+        &mut self,
+        system_id: usize,
+        arriving: &Fleet,
+        defending: &Fleet,
+        defender_shield_bonus: i32,
+    ) {
         self.active = true;
         self.system_id = system_id;
         self.arriving_fleet_id = arriving.id;
@@ -184,6 +191,16 @@ impl CombatState {
         for (i, (fleet_id, kind)) in enemy_ships.iter().enumerate() {
             let y = spread_y(i, enemy_count, GRID_H);
             self.ships.push(CombatShip::new(*fleet_id, Faction::Ai, *kind, GRID_W - 2, y));
+        }
+
+        // Verteidiger-Bonus (Bodenbatterie): Schilde des Verteidigers+
+        if defender_shield_bonus > 0 {
+            for s in self.ships.iter_mut() {
+                if s.fleet_id == defending.id {
+                    s.shields += defender_shield_bonus;
+                    s.max_shields += defender_shield_bonus;
+                }
+            }
         }
 
         self.round = 1;
@@ -487,11 +504,28 @@ mod tests {
     }
 
     #[test]
+    fn ground_battery_bonus_boosts_defender() {
+        let mut cs = CombatState::new();
+        let p = make_fleet(1, Faction::Player, 0);
+        let e = make_fleet(2, Faction::Ai, 0);
+        cs.activate(0, &p, &e, 15);
+        // Verteidiger (Flotte 2) bekommt +15 Schilde.
+        for s in cs.ships.iter().filter(|s| s.fleet_id == 2) {
+            assert_eq!(s.shields, s.kind.shields() + 15);
+            assert_eq!(s.max_shields, s.kind.shields() + 15);
+        }
+        // Angreifer (Flotte 1) bleibt unbeeinflusst.
+        for s in cs.ships.iter().filter(|s| s.fleet_id == 1) {
+            assert_eq!(s.shields, s.kind.shields());
+        }
+    }
+
+    #[test]
     fn combat_activates_and_resolves() {
         let mut cs = CombatState::new();
         let p = make_fleet(1, Faction::Player, 0);
         let e = make_fleet(2, Faction::Ai, 0);
-        cs.activate(0, &p, &e);
+        cs.activate(0, &p, &e, 0);
         assert!(cs.active);
         assert_eq!(cs.ships.len(), 4);
         assert_eq!(cs.turn_order.len(), 4);
@@ -597,7 +631,7 @@ mod tests {
         let mut cs = CombatState::new();
         let p = make_fleet(1, Faction::Player, 0);
         let e = make_fleet(2, Faction::Ai, 0);
-        cs.activate(0, &p, &e);
+        cs.activate(0, &p, &e, 0);
         // Bringe ein Spieler-Schiff in Reichweite und schieße
         // (einfach: aktuelles Schiff schießen lassen, wenn Zielbar)
         let targets = cs.targetable_ships();

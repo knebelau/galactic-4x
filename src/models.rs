@@ -357,6 +357,9 @@ impl Fleet {
 pub enum BuildingKind {
     Fabrik,
     Forschungslabor,
+    Sensorarray,
+    Bodenbatterie,
+    Handelszentrum,
 }
 
 impl BuildingKind {
@@ -364,6 +367,9 @@ impl BuildingKind {
         match self {
             BuildingKind::Fabrik => "Automatische Fabrik",
             BuildingKind::Forschungslabor => "Forschungslabor",
+            BuildingKind::Sensorarray => "Sensorarray",
+            BuildingKind::Bodenbatterie => "Bodenbatterie",
+            BuildingKind::Handelszentrum => "Handelszentrum",
         }
     }
 
@@ -371,6 +377,9 @@ impl BuildingKind {
         match self {
             BuildingKind::Fabrik => "+50% Credits pro Runde",
             BuildingKind::Forschungslabor => "+2 RP pro Runde",
+            BuildingKind::Sensorarray => "Beleuchtet das Systemgebiet beim Fertigstellen",
+            BuildingKind::Bodenbatterie => "+15 Schilde fuer die Verteidigung im Kampf",
+            BuildingKind::Handelszentrum => "+8 Credits pro Runde",
         }
     }
 
@@ -378,6 +387,9 @@ impl BuildingKind {
         match self {
             BuildingKind::Fabrik => 120,
             BuildingKind::Forschungslabor => 100,
+            BuildingKind::Sensorarray => 60,
+            BuildingKind::Bodenbatterie => 90,
+            BuildingKind::Handelszentrum => 110,
         }
     }
 
@@ -385,6 +397,9 @@ impl BuildingKind {
         match self {
             BuildingKind::Fabrik => 2,
             BuildingKind::Forschungslabor => 2,
+            BuildingKind::Sensorarray => 2,
+            BuildingKind::Bodenbatterie => 3,
+            BuildingKind::Handelszentrum => 2,
         }
     }
 }
@@ -469,6 +484,9 @@ impl Colony {
         let mut credits = (self.production as f64 * 6.0 * bonus) as i64;
         if self.has_building(BuildingKind::Fabrik) {
             credits = (credits as f64 * 1.5) as i64;
+        }
+        if self.has_building(BuildingKind::Handelszentrum) {
+            credits += 8;
         }
         credits
     }
@@ -658,6 +676,15 @@ mod tests {
             let _ = colony.add_to_queue(BuildItem::Ship(ShipKind::Scout));
         }
         assert!(colony.queue.len() <= 5);
+    }
+
+    #[test]
+    fn trade_center_boosts_credits() {
+        let mut colony = Colony::new(0, 2, Faction::Player);
+        let without = colony.credits_per_turn(0);
+        colony.buildings.push(BuildingKind::Handelszentrum);
+        let with = colony.credits_per_turn(0);
+        assert_eq!(with, without + 8);
     }
 
     #[test]
