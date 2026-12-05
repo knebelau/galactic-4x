@@ -1695,6 +1695,47 @@ fn draw_galaxy(game: &GameState, mx: f32, my: f32) {
         }
     }
 
+    // System-Infopanel (MoO2: Sektor-Details bei Auswahl)
+    if let Some(sid) = game.selected_system {
+        if let Some(system) = game.galaxy.systems.get(sid) {
+            if game.is_explored(sid) {
+                let px = map_x + 18.0;
+                let py = my_ + mh - 184.0;
+                let pw = 252.0;
+                draw_panel(px, py, pw, 168.0);
+                draw_text_shadow(px + 12.0, py + 24.0, 15.0, &system.name, GOLD);
+                let owner_label = match system.owner {
+                    Some(f) => f.label(),
+                    None => "Neutral",
+                };
+                draw_kv_row(px + 12.0, py + 46.0, "Herrscher", owner_label);
+                draw_kv_row(px + 12.0, py + 66.0, "Stern", system.star_color.label());
+                draw_kv_row(
+                    px + 12.0,
+                    py + 86.0,
+                    "Planeten",
+                    &format!("{}", system.planets.len()),
+                );
+                for (i, planet) in system.planets.iter().take(3).enumerate() {
+                    let ry = py + 110.0 + i as f32 * 17.0;
+                    draw_circle(
+                        px + 18.0,
+                        ry - 4.0,
+                        4.0,
+                        planet.biome.color(),
+                    );
+                    draw_text(
+                        &format!("{} ({} {})", planet.name, planet.size.label(), planet.wealth.label()),
+                        px + 28.0,
+                        ry,
+                        11.0,
+                        Color::new(0.75, 0.82, 0.92, 1.0),
+                    );
+                }
+            }
+        }
+    }
+
     // Flotten-Hinweis
     if game.selected_fleet.is_some() {
         let hint = "Ziel waehlen: klicke ein System";
@@ -2453,6 +2494,28 @@ fn draw_combat(game: &GameState, mx: f32, my: f32) {
             s.hull as f32 / s.max_hull as f32,
             Color::new(0.3, 0.9, 0.4, 1.0),
         );
+    }
+
+    // Waffen-Blitz: Linie vom Schuetzen zum Ziel (solange der Pulse laeuft)
+    if game.combat.hit_pulse > 0 {
+        if let Some((src, tgt, _)) = game.combat.last_hit {
+            if let (Some(a_ship), Some(b_ship)) =
+                (game.combat.ships.get(src), game.combat.ships.get(tgt))
+            {
+                let ax = gx + a_ship.x as f32 * COMBAT_TILE + COMBAT_TILE / 2.0;
+                let ay = gy + a_ship.y as f32 * COMBAT_TILE + COMBAT_TILE / 2.0;
+                let bx = gx + b_ship.x as f32 * COMBAT_TILE + COMBAT_TILE / 2.0;
+                let by = gy + b_ship.y as f32 * COMBAT_TILE + COMBAT_TILE / 2.0;
+                let a = game.combat.hit_pulse as f32 / 3.0;
+                let beam = if game.combat.selected_weapon == WeaponKind::Laser {
+                    Color::new(1.0, 0.90, 0.35, 0.75 * a)
+                } else {
+                    Color::new(1.0, 0.50, 0.30, 0.75 * a)
+                };
+                draw_line(ax, ay, bx, by, 2.5, beam);
+                draw_circle(bx, by, 5.0, Color::new(1.0, 0.90, 0.60, 0.8 * a));
+            }
+        }
     }
 
     // Initiative-Leiste
