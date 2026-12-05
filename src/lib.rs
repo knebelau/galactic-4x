@@ -666,12 +666,45 @@ impl GameState {
             return false;
         }
         // Invasion!
-        let defender_id = target_owner.and_then(|def_owner| {
+        let mut defender_id = target_owner.and_then(|def_owner| {
             self.fleets
                 .iter()
                 .find(|f| f.owner == def_owner && f.system_id == Some(target_id))
                 .map(|f| f.id)
         });
+        // Planetenverteidigung (MoO2-Treue): Eine bewohnte Kolonie stellt
+        // ohne Verteidigungsflotte eine Garnison (1-2 Zerstoerer, je nach
+        // Bodenbatterie). Damit faellt kein bewohntes System kampflos in
+        // gegnerische Haende.
+        if defender_id.is_none() {
+            if let Some(def_owner) = target_owner {
+                let has_colony = self
+                    .colonies
+                    .iter()
+                    .any(|c| c.system_id == target_id && c.owner == def_owner);
+                if has_colony {
+                    let battery = self.colonies.iter().any(|c| {
+                        c.system_id == target_id
+                            && c.owner == def_owner
+                            && c.has_building(BuildingKind::Bodenbatterie)
+                    });
+                    let mut ships = vec![Ship::new(ShipKind::Zerstoerer)];
+                    if battery {
+                        ships.push(Ship::new(ShipKind::Zerstoerer));
+                    }
+                    let garrison = Fleet::docked(
+                        self.next_fleet_id(),
+                        def_owner,
+                        target_id,
+                        ships,
+                    );
+                    self.fleets.push(garrison);
+                    defender_id = self.fleets.iter().rev().next().map(|f| f.id);
+                    self.log
+                        .push(format!("Garnison in {} verteidigt das System", target_name));
+                }
+            }
+        }
         if let Some(def_id) = defender_id {
             let arriving = self.fleets.iter().find(|f| f.id == fleet_id).cloned();
             let defending = self.fleets.iter().find(|f| f.id == def_id).cloned();
@@ -3336,6 +3369,24 @@ mod tests {
     }
 
     #[test]
+    fn garrison_defends_colony_without_defender_fleet() {
+        let mut game = GameState::new();
+        // KI-Verteidigungsflotte entfernen -> Kolonie steht ohne Flotte da.
+        let ai_start = game.galaxy.ai_start();
+        game.fleets.retain(|f| f.owner != Faction::Ai);
+        let player_fleet = game.fleets[0].id;
+        game.process_arrival(player_fleet, Faction::Player, ai_start);
+        // Garnison wehrt sich: Kampf aktiv, statt kampfloser Eroberung.
+        assert!(game.combat.active);
+        assert!(game.log.iter().any(|l| l.contains("Garnison")));
+        // Die gegnerische Kolonie existiert noch (Kampf laeuft).
+        assert!(game
+            .colonies
+            .iter()
+            .any(|c| c.system_id == ai_start && c.owner == Faction::Ai));
+    }
+
+    #[test]
     fn ships_repair_at_own_systems() {
         let mut game = GameState::new();
         // Spieler-Flotte dockt im Heimatsystem (eigen) -> repariert.
@@ -3391,10 +3442,11 @@ mod tests {
     }
 
     #[test]
-    fn capturing_ai_system_destroys_ai_colony() {
+    fn arriving_at_colony_without_defender_fights_garrison() {
         let mut game = GameState::new();
         let ai_start = game.galaxy.ai_start();
-        // KI-Verteidiger entfernen, damit kampflos erobert werden kann.
+        // KI-Verteidiger entfernen: Stattdessen stellt die Kolonie eine
+        // Garnison (MoO2-Treue) -> Kampf statt kampfloser Eroberung.
         game.fleets.retain(|f| f.owner == Faction::Player);
         game.send_fleet(1, ai_start, 0);
         for f in &mut game.fleets {
@@ -3403,16 +3455,9 @@ mod tests {
             }
         }
         game.end_turn();
-        assert_eq!(game.galaxy.systems[ai_start].owner, Some(Faction::Player));
-        // KI-Kolonie zerstoert, Spielerkolonie angelegt.
-        assert!(!game
-            .colonies
-            .iter()
-            .any(|c| c.system_id == ai_start && c.owner == Faction::Ai));
-        assert!(game
-            .colonies
-            .iter()
-            .any(|c| c.system_id == ai_start && c.owner == Faction::Player));
+        assert!(game.combat.active);
+        assert_eq!(game.galaxy.systems[ai_start].owner, Some(Faction::Ai));
+        assert!(game.log.iter().any(|l| l.contains("Garnison")));
     }
 
     #[test]
