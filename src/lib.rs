@@ -433,7 +433,7 @@ impl GameState {
 
     /// Serialisiert den Spielstand: Header + Seed + Befehle.
     fn to_save_string(&self) -> String {
-        let mut out = String::from("G4X5;");
+        let mut out = String::from("G4X6;");
         out.push_str(&self.seed.to_string());
         out.push(';');
         let cmds: Vec<String> = self.history.iter().map(|c| c.encode()).collect();
@@ -3140,7 +3140,7 @@ impl SaveCommand {
 /// Daten ungueltig sind.
 fn replay_save(data: &str) -> Option<GameState> {
     let mut parts = data.split(';');
-    if parts.next()? != "G4X5" {
+    if parts.next()? != "G4X6" {
         return None;
     }
     let seed: u64 = parts.next()?.parse().ok()?;
@@ -3930,8 +3930,8 @@ mod tests {
     #[test]
     fn replay_rejects_garbage() {
         assert!(replay_save("nicht einmal ein Spielstand").is_none());
-        assert!(replay_save("G4X5;abc;").is_none());
-        assert!(replay_save("G4X5;123;X").is_none());
+        assert!(replay_save("G4X6;abc;").is_none());
+        assert!(replay_save("G4X6;123;X").is_none());
         // Altformate (G4X1..G4X4) werden bewusst abgelehnt: die Bau-Codes
         // und Kampf-Regeln haben sich geaendert.
         assert!(replay_save("G4X1;123;E").is_none());
