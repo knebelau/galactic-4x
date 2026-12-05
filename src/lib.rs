@@ -159,6 +159,8 @@ struct GameState {
     log: Vec<String>,
     combat: CombatState,
     background_stars: Vec<(f32, f32, f32)>,
+    /// Dekorative Nebel: (nx, ny, normierter Radius, Farbindex).
+    nebulae: Vec<(f32, f32, f32, u8)>,
     screen: Screen,
     tech: TechState,
     outcome: Option<GameOutcome>,
@@ -222,6 +224,17 @@ impl GameState {
             ));
         }
 
+        // Dekorations-Nebel (rein kosmetisch, MoO2-Atmosphaere).
+        let mut nebulae = Vec::new();
+        for ci in 0..4u8 {
+            nebulae.push((
+                rng::random_range(0.08..0.92),
+                rng::random_range(0.12..0.88),
+                rng::random_range(0.09..0.18),
+                ci,
+            ));
+        }
+
         // Initially bekannt: Startsystem + direkte Nachbarn.
         let mut explored = vec![false; galaxy.systems.len()];
         explored[player_start] = true;
@@ -248,6 +261,7 @@ impl GameState {
             log,
             combat: CombatState::new(),
             background_stars,
+            nebulae,
             screen: Screen::Galaxy,
             tech: TechState::default(),
             outcome: None,
@@ -1397,10 +1411,29 @@ fn draw_outcome_overlay(game: &GameState, outcome: GameOutcome, mx: f32, my: f32
 fn draw_background_stars(game: &GameState) {
     let sw = screen_width();
     let sh = screen_height();
-    for (nx, ny, r) in &game.background_stars {
-        let x = nx * sw;
-        let y = ny * sh;
-        draw_circle(x, y, *r, Color::new(0.9, 0.95, 1.0, 0.5));
+    // Nebel: drei weiche Schichten pro Nebel (hinten gezeichnet).
+    let nebula_colors = [
+        Color::new(0.42, 0.24, 0.62, 1.0),
+        Color::new(0.18, 0.34, 0.62, 1.0),
+        Color::new(0.18, 0.50, 0.48, 1.0),
+        Color::new(0.55, 0.24, 0.40, 1.0),
+    ];
+    for (nx, ny, nr, ci) in &game.nebulae {
+        let x = *nx * sw;
+        let y = *ny * sh;
+        let r = *nr * sh.min(sw);
+        let c = nebula_colors[*ci as usize % nebula_colors.len()];
+        draw_circle(x, y, r, Color::new(c.r, c.g, c.b, 0.045));
+        draw_circle(x, y, r * 0.65, Color::new(c.r, c.g, c.b, 0.06));
+        draw_circle(x, y, r * 0.35, Color::new(c.r, c.g, c.b, 0.08));
+    }
+    for (i, (nx, ny, r)) in game.background_stars.iter().enumerate() {
+        let x = *nx * sw;
+        let y = *ny * sh;
+        // Sanftes Funkeln: Phase pro Stern, Alpha oszilliert.
+        let tw =
+            (0.75 + 0.25 * (get_time() * 1.4 + i as f64 * 0.9).sin()) as f32;
+        draw_circle(x, y, *r, Color::new(0.9, 0.95, 1.0, 0.5 * tw));
     }
 }
 
@@ -1469,11 +1502,12 @@ fn draw_galaxy(game: &GameState, mx: f32, my: f32) {
         draw_line(tx, ty, tx, ty + tick * dy, 2.0, GOLD_DIM);
     }
 
-    // Verbindungen
+    // Verbindungen (zweischichtig: weicher Glow + klare Linie)
     for (a, b) in &game.galaxy.connections {
         let (ax, ay) = game.system_pos(&game.galaxy.systems[*a]);
         let (bx, by) = game.system_pos(&game.galaxy.systems[*b]);
-        draw_line(ax, ay, bx, by, 1.5, Color::new(0.28, 0.40, 0.60, 0.40));
+        draw_line(ax, ay, bx, by, 3.5, Color::new(0.28, 0.40, 0.60, 0.10));
+        draw_line(ax, ay, bx, by, 1.0, Color::new(0.36, 0.52, 0.75, 0.5));
     }
 
     // Reichweitenkreise fuer die ausgewaehlte Flotte
@@ -1522,12 +1556,26 @@ fn draw_galaxy(game: &GameState, mx: f32, my: f32) {
             let px = sx + angle.cos() * pr;
             let py = sy + angle.sin() * pr;
             draw_circle(px, py, 3.5, planet.biome.color());
+            // Lichtreflex: kleiner weisser Punkt oben links.
+            draw_circle(
+                px - 1.2,
+                py - 1.2,
+                1.4,
+                Color::new(1.0, 1.0, 1.0, 0.45),
+            );
         }
-        // Stern: Glow (zwei Schichten) + heisser Kern
-        draw_circle(sx, sy, STAR_GLOW_RADIUS, Color::new(1.0, 1.0, 1.0, 0.10));
-        draw_circle(sx, sy, STAR_GLOW_RADIUS * 0.62, Color::new(1.0, 1.0, 1.0, 0.10));
+        // Stern: Glow (zwei Schichten) + heisser Kern, leicht funkelnd.
+        let twinkle =
+            (0.8 + 0.2 * (get_time() * 1.6 + system.id as f64 * 1.7).sin()) as f32;
+        draw_circle(sx, sy, STAR_GLOW_RADIUS, Color::new(1.0, 1.0, 1.0, 0.10 * twinkle));
+        draw_circle(
+            sx,
+            sy,
+            STAR_GLOW_RADIUS * 0.62,
+            Color::new(1.0, 1.0, 1.0, 0.10 * twinkle),
+        );
         draw_circle(sx, sy, STAR_RADIUS, system.star_color.color());
-        draw_circle(sx, sy, 3.5, Color::new(1.0, 1.0, 1.0, 0.85));
+        draw_circle(sx, sy, 3.5, Color::new(1.0, 1.0, 1.0, 0.85 * twinkle));
         let name_w = text_width(&system.name, 13.0);
         draw_text_shadow(
             sx - name_w / 2.0,
@@ -2076,6 +2124,75 @@ fn draw_tech_tree(game: &GameState, mx: f32, my: f32) {
     }
 }
 
+/// Prozedurales Schiff-Sprite je Schiffsklasse. Alle Sprites zeigen in
+/// Richtung +x (Bug); `facing = -1` spiegelt sie (KI-Flotten).
+fn draw_ship_sprite(cx: f32, cy: f32, s: f32, kind: ShipKind, color: Color, facing: f32) {
+    let dark = Color::new(color.r * 0.40, color.g * 0.40, color.b * 0.40, 1.0);
+    let mx = |dx: f32| cx + dx * facing;
+    match kind {
+        ShipKind::Scout => {
+            // Raute mit kantigem Bug
+            let p0 = Vec2::new(mx(s), cy);
+            let p1 = Vec2::new(cx, cy - s * 0.65);
+            let p2 = Vec2::new(mx(-s * 0.8), cy);
+            let p3 = Vec2::new(cx, cy + s * 0.65);
+            draw_triangle(p0, p1, p2, color);
+            draw_triangle(p0, p2, p3, color);
+            draw_line(p0.x, p0.y, p1.x, p1.y, 1.0, WHITE);
+            draw_line(p1.x, p1.y, p2.x, p2.y, 1.0, WHITE);
+            draw_line(p2.x, p2.y, p3.x, p3.y, 1.0, WHITE);
+            draw_line(p3.x, p3.y, p0.x, p0.y, 1.0, WHITE);
+        }
+        ShipKind::Kolonieschiff => {
+            // Breiter Rumpf + Kuppel (Modul)
+            draw_rectangle(cx - s * 0.95, cy - s * 0.42, s * 1.9, s * 0.84, dark);
+            draw_rectangle(cx - s * 0.95, cy - s * 0.42, s * 1.9, s * 0.42, color);
+            draw_circle(mx(-s * 0.15), cy - s * 0.42, s * 0.34, Color::new(0.75, 0.85, 1.0, 1.0));
+            draw_rectangle_lines(
+                cx - s * 0.95,
+                cy - s * 0.42,
+                s * 1.9,
+                s * 0.84,
+                1.0,
+                WHITE,
+            );
+        }
+        ShipKind::Zerstoerer => {
+            // Pfeil/Keil mit Antriebsgluehen
+            let tip = Vec2::new(mx(s), cy);
+            let b1 = Vec2::new(mx(-s * 0.7), cy - s * 0.7);
+            let b2 = Vec2::new(mx(-s * 0.7), cy + s * 0.7);
+            draw_triangle(tip, b1, b2, color);
+            draw_line(tip.x, tip.y, b1.x, b1.y, 1.2, WHITE);
+            draw_line(b1.x, b1.y, b2.x, b2.y, 1.2, WHITE);
+            draw_line(b2.x, b2.y, tip.x, tip.y, 1.2, WHITE);
+            // Antriebsgluehen hinten
+            draw_circle(mx(-s * 0.85), cy, s * 0.22, Color::new(0.4, 0.8, 1.0, 0.8));
+        }
+        ShipKind::Schlachtschiff => {
+            // Langgestreckter Rumpf + Aufbruch + Brueckenlicht
+            draw_rectangle(cx - s * 1.1, cy - s * 0.5, s * 2.2, s, dark);
+            draw_rectangle(cx - s * 1.1, cy - s * 0.5, s * 2.2, s * 0.5, color);
+            // Bugspitze
+            let tip = Vec2::new(mx(s * 1.45), cy);
+            let t1 = Vec2::new(mx(s * 1.1), cy - s * 0.5);
+            let t2 = Vec2::new(mx(s * 1.1), cy + s * 0.5);
+            draw_triangle(tip, t1, t2, color);
+            draw_line(tip.x, tip.y, t1.x, t1.y, 1.2, WHITE);
+            draw_line(tip.x, tip.y, t2.x, t2.y, 1.2, WHITE);
+            // Aufbruch
+            draw_rectangle(cx - s * 0.35, cy - s * 0.78, s * 0.7, s * 0.32, color);
+            draw_rectangle_lines(cx - s * 0.35, cy - s * 0.78, s * 0.7, s * 0.32, 1.0, WHITE);
+            draw_rectangle_lines(cx - s * 1.1, cy - s * 0.5, s * 2.2, s, 1.0, WHITE);
+            // Brueckenlicht
+            draw_circle(cx - s * 0.0, cy - s * 0.62, s * 0.10, GOLD);
+            // Antriebe
+            draw_circle(mx(-s * 1.2), cy - s * 0.2, s * 0.16, Color::new(0.4, 0.8, 1.0, 0.8));
+            draw_circle(mx(-s * 1.2), cy + s * 0.2, s * 0.16, Color::new(0.4, 0.8, 1.0, 0.8));
+        }
+    }
+}
+
 fn draw_combat(game: &GameState, mx: f32, my: f32) {
     let sw = screen_width();
     let sh = screen_height();
@@ -2177,19 +2294,44 @@ fn draw_combat(game: &GameState, mx: f32, my: f32) {
         }
     }
 
-    // Schiffe (Fraktionsfarbe + weisser Ring + aktueller Actor gold)
+    // Schiffe (prozedurale Sprites je Schiffsklasse + Actor-Ring + Effekte)
     for (i, s) in game.combat.ships.iter().enumerate() {
-        if !s.alive() {
-            continue;
-        }
         let x_px = gx + s.x as f32 * COMBAT_TILE;
         let y_px = gy + s.y as f32 * COMBAT_TILE;
         let cx = x_px + COMBAT_TILE / 2.0;
         let cy = y_px + COMBAT_TILE / 2.0;
         let r = COMBAT_TILE * 0.35;
-        draw_circle(cx, cy, r + 2.0, Color::new(0.0, 0.0, 0.0, 0.5));
-        draw_circle(cx, cy, r, s.faction.color());
-        draw_circle_lines(cx, cy, r, 2.0, WHITE);
+        if !s.alive() {
+            // Explosion: zwei Runden lang sichtbar (Schrumpfung + Verblassung)
+            if s.death_round > 0 {
+                let age = game.combat.round.saturating_sub(s.death_round) as f32;
+                if age <= 1.5 {
+                    let er = COMBAT_TILE * (0.30 - age * 0.10).max(0.05);
+                    let a = (0.6 - age * 0.25).max(0.05);
+                    draw_circle(cx, cy, er, Color::new(1.0, 0.45, 0.15, a));
+                    draw_circle(cx, cy, er * 0.55, Color::new(1.0, 0.90, 0.50, a));
+                }
+            }
+            continue;
+        }
+        // Schattenwurf unter dem Schiff
+        draw_circle(cx + 2.0, cy + 3.0, r * 0.85, Color::new(0.0, 0.0, 0.0, 0.45));
+        let facing = if s.faction == Faction::Player { 1.0 } else { -1.0 };
+        draw_ship_sprite(cx, cy, COMBAT_TILE * 0.30, s.kind, s.faction.color(), facing);
+        // Treffer-Blitz: gelbweisser Overlay, solange der Pulse laeuft
+        if game.combat.hit_pulse > 0 {
+            if let Some((_, tgt, _)) = game.combat.last_hit {
+                if tgt == i {
+                    let a = game.combat.hit_pulse as f32 / 3.0;
+                    draw_circle(
+                        cx,
+                        cy,
+                        r * (1.0 + 0.3 * (1.0 - a)),
+                        Color::new(1.0, 0.95, 0.7, 0.55 * a),
+                    );
+                }
+            }
+        }
         if game.combat.current_ship_idx() == Some(i) {
             let pulse = (1.0 + 0.06 * get_time().sin()) as f32;
             draw_circle_lines(cx, cy, (r + 4.0) * pulse, 3.0, GOLD);

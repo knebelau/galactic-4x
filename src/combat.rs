@@ -18,6 +18,9 @@ pub struct CombatShip {
     pub shields: i32,
     pub max_shields: i32,
     pub initiative: u32,
+    /// Runde, in der das Schiff zerstört wurde (0 = noch lebend).
+    /// Wird von der Explosion-Animation in der Anzeige genutzt.
+    pub death_round: u32,
 }
 
 impl CombatShip {
@@ -34,6 +37,7 @@ impl CombatShip {
             shields: ship.shields,
             max_shields: ship.max_shields(),
             initiative: kind.initiative(),
+            death_round: 0,
         }
     }
 
@@ -107,6 +111,9 @@ pub struct CombatState {
     pub last_hit: Option<(usize, usize, i32)>,
     /// Aktuell ausgewaehlte Waffe (Spielerwahl).
     pub selected_weapon: WeaponKind,
+    /// Treffer-Puls fuer die Anzeige: wird bei jedem Schuss auf 3 gesetzt
+    /// und in end_turn() decrementiert (0 = kein Blitz mehr).
+    pub hit_pulse: u32,
 }
 
 impl CombatState {
@@ -126,6 +133,7 @@ impl CombatState {
             result: None,
             last_hit: None,
             selected_weapon: WeaponKind::Laser,
+            hit_pulse: 0,
         }
     }
 
@@ -311,6 +319,9 @@ impl CombatState {
             if target.hull < 0 {
                 target.hull = 0;
             }
+            if target.hull == 0 && target.death_round == 0 {
+                target.death_round = self.round;
+            }
         }
     }
 
@@ -318,6 +329,9 @@ impl CombatState {
     fn damage_hull(&mut self, target_idx: usize, dmg: i32) {
         let target = &mut self.ships[target_idx];
         target.hull = (target.hull - dmg).max(0);
+        if target.hull == 0 && target.death_round == 0 {
+            target.death_round = self.round;
+        }
     }
 
     /// Feuert auf ein Ziel. Gibt Gesamtschaden zurück (0 bei ungültigem Ziel).
@@ -369,6 +383,7 @@ impl CombatState {
         }
 
         self.last_hit = Some((idx, target_idx, dmg));
+        self.hit_pulse = 3;
         self.push_log(format!(
             "{} trifft {} mit {} für {} Schaden (Hull: {}/{})",
             self.ships[idx].kind.label(),
@@ -384,6 +399,7 @@ impl CombatState {
     /// Fährt das aktuelle Schiff durch den Aktions-Zyklus.
     /// Nachdem alle Schiffe gehandelt haben: neue Runde.
     pub fn end_turn(&mut self) {
+        self.hit_pulse = self.hit_pulse.saturating_sub(1);
         self.current_idx += 1;
         if self.current_idx >= self.turn_order.len() {
             self.round += 1;
