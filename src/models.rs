@@ -459,9 +459,10 @@ pub struct Colony {
     pub farming: i32,
     pub production: i32,
     pub science: i32,
-    /// Biome + Reichtum des ersten Planeten (Spezialisierungs-Boni).
+    /// Biome + Reichtum + Groesse des ersten Planeten (Spezialisierung).
     pub biome: Biome,
     pub wealth: Wealth,
+    pub size: Size,
     pub buildings: Vec<BuildingKind>,
     pub queue: Vec<BuildQueueItem>,
 }
@@ -470,9 +471,9 @@ impl Colony {
     pub fn new(system: &StarSystem, owner: Faction) -> Self {
         let planet_count = system.planets.len();
         let population = 4 + planet_count as i32;
-        let (biome, wealth) = match system.planets.first() {
-            Some(p) => (p.biome, p.wealth),
-            None => (Biome::Terranisch, Wealth::Normal),
+        let (biome, wealth, size) = match system.planets.first() {
+            Some(p) => (p.biome, p.wealth, p.size),
+            None => (Biome::Terranisch, Wealth::Normal, Size::Mittel),
         };
         Colony {
             system_id: system.id,
@@ -483,6 +484,7 @@ impl Colony {
             science: 1,
             biome,
             wealth,
+            size,
             buildings: Vec::new(),
             queue: Vec::new(),
         }
@@ -515,6 +517,12 @@ impl Colony {
             Biome::Ozean => 2,
             Biome::Wueste => 3,
             Biome::Vulkanisch => 5,
+        };
+        // Planetengroesse: grossere Planeten arbeiten sich besser.
+        credits += match self.size {
+            Size::Klein => 0,
+            Size::Mittel => 1,
+            Size::Gross => 3,
         };
         if self.has_building(BuildingKind::Handelszentrum) {
             credits += 8;
