@@ -174,6 +174,8 @@ pub enum ShipKind {
     /// Billiger Bomber: ignoriert Schilde (trifft direkt die Huelle),
     /// aber nur ein Ziel und keine AOE.
     Bomber,
+    /// Schneller Jaeger: billig, flink, gute Schilde fuer seine Groesse.
+    Jaeger,
 }
 
 impl ShipKind {
@@ -185,6 +187,7 @@ impl ShipKind {
             ShipKind::Kreuzer => "Kreuzer",
             ShipKind::Schlachtschiff => "Schlachtschiff",
             ShipKind::Bomber => "Bomber",
+            ShipKind::Jaeger => "Jaeger",
         }
     }
 
@@ -196,6 +199,7 @@ impl ShipKind {
             ShipKind::Kreuzer => 100,
             ShipKind::Schlachtschiff => 140,
             ShipKind::Bomber => 60,
+            ShipKind::Jaeger => 30,
         }
     }
 
@@ -207,6 +211,7 @@ impl ShipKind {
             ShipKind::Kreuzer => 30,
             ShipKind::Schlachtschiff => 50,
             ShipKind::Bomber => 10,
+            ShipKind::Jaeger => 20,
         }
     }
 
@@ -218,6 +223,7 @@ impl ShipKind {
             ShipKind::Kreuzer => 17,
             ShipKind::Schlachtschiff => 22,
             ShipKind::Bomber => 24,
+            ShipKind::Jaeger => 8,
         }
     }
 
@@ -229,6 +235,7 @@ impl ShipKind {
             ShipKind::Kreuzer => 220,
             ShipKind::Schlachtschiff => 300,
             ShipKind::Bomber => 160,
+            ShipKind::Jaeger => 60,
         }
     }
 
@@ -240,6 +247,7 @@ impl ShipKind {
             ShipKind::Kreuzer => 3,
             ShipKind::Schlachtschiff => 4,
             ShipKind::Bomber => 3,
+            ShipKind::Jaeger => 1,
         }
     }
 
@@ -251,6 +259,7 @@ impl ShipKind {
             ShipKind::Kreuzer => 7,
             ShipKind::Schlachtschiff => 6,
             ShipKind::Bomber => 5,
+            ShipKind::Jaeger => 9,
         }
     }
 
@@ -262,6 +271,7 @@ impl ShipKind {
             ShipKind::Kreuzer => 2,
             ShipKind::Schlachtschiff => 1,
             ShipKind::Bomber => 2,
+            ShipKind::Jaeger => 3,
         }
     }
 
@@ -273,6 +283,7 @@ impl ShipKind {
             ShipKind::Kreuzer => 4,
             ShipKind::Schlachtschiff => 5,
             ShipKind::Bomber => 3,
+            ShipKind::Jaeger => 2,
         }
     }
 }

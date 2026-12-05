@@ -475,7 +475,7 @@ impl GameState {
 
     /// Serialisiert den Spielstand: Header + Seed + Befehle.
     fn to_save_string(&self) -> String {
-        let mut out = String::from("G4X9;");
+        let mut out = String::from("G4X10;");
         out.push_str(&self.seed.to_string());
         out.push(';');
         let cmds: Vec<String> = self.history.iter().map(|c| c.encode()).collect();
@@ -918,6 +918,8 @@ impl GameState {
                 BuildItem::Ship(ShipKind::Bomber)
             } else if self.ai_states[idx].credits >= ShipKind::Zerstoerer.cost() && ai_ships < 8 {
                 BuildItem::Ship(ShipKind::Zerstoerer)
+            } else if self.ai_states[idx].credits >= ShipKind::Jaeger.cost() && ai_ships < 10 {
+                BuildItem::Ship(ShipKind::Jaeger)
             } else if self.ai_states[idx].credits >= ShipKind::Scout.cost() && ai_ships < 12 {
                 BuildItem::Ship(ShipKind::Scout)
             } else {
@@ -1153,6 +1155,7 @@ fn colony_panel_layout(game: &GameState) -> Option<ColonyPanelLayout> {
         BuildItem::Ship(ShipKind::Kreuzer),
         BuildItem::Ship(ShipKind::Schlachtschiff),
         BuildItem::Ship(ShipKind::Bomber),
+        BuildItem::Ship(ShipKind::Jaeger),
     ];
     let mut build_rects = Vec::new();
     for (i, item) in items.into_iter().enumerate() {
@@ -2766,6 +2769,22 @@ fn draw_ship_sprite(cx: f32, cy: f32, s: f32, kind: ShipKind, color: Color, faci
             draw_circle(mx(-s * 0.95), cy - s * 0.18, s * 0.14, Color::new(1.0, 0.6, 0.3, 0.8));
             draw_circle(mx(-s * 0.95), cy + s * 0.18, s * 0.14, Color::new(1.0, 0.6, 0.3, 0.8));
         }
+        ShipKind::Jaeger => {
+            // Schmaler Pfeil mit grossen Fluegeln (Schnelljaeger)
+            let tip = Vec2::new(mx(s * 1.2), cy);
+            let wing1 = Vec2::new(cx - s * 0.9, cy - s * 0.9);
+            let wing2 = Vec2::new(cx - s * 0.9, cy + s * 0.9);
+            let tail = Vec2::new(cx - s * 0.3, cy);
+            draw_triangle(tip, wing1, tail, color);
+            draw_triangle(tip, wing2, tail, dark);
+            draw_line(tip.x, tip.y, wing1.x, wing1.y, 1.0, WHITE);
+            draw_line(tip.x, tip.y, wing2.x, wing2.y, 1.0, WHITE);
+            // Cockpit
+            draw_circle(cx + s * 0.25, cy, s * 0.14, Color::new(0.5, 0.9, 1.0, 0.9));
+            // Antriebe
+            draw_circle(mx(-s * 0.85), cy - s * 0.12, s * 0.12, Color::new(0.4, 0.8, 1.0, 0.8));
+            draw_circle(mx(-s * 0.85), cy + s * 0.12, s * 0.12, Color::new(0.4, 0.8, 1.0, 0.8));
+        }
     }
 }
 
@@ -3111,6 +3130,7 @@ fn ship_kind_code(kind: ShipKind) -> u8 {
         ShipKind::Kreuzer => 4,
         ShipKind::Schlachtschiff => 3,
         ShipKind::Bomber => 10,
+        ShipKind::Jaeger => 11,
     }
 }
 
@@ -3122,6 +3142,7 @@ fn ship_kind_from_code(code: u8) -> Option<ShipKind> {
         3 => Some(ShipKind::Schlachtschiff),
         4 => Some(ShipKind::Kreuzer),
         10 => Some(ShipKind::Bomber),
+        11 => Some(ShipKind::Jaeger),
         _ => None,
     }
 }
@@ -3234,7 +3255,7 @@ impl SaveCommand {
 /// Daten ungueltig sind.
 fn replay_save(data: &str) -> Option<GameState> {
     let mut parts = data.split(';');
-    if parts.next()? != "G4X9" {
+    if parts.next()? != "G4X10" {
         return None;
     }
     let seed: u64 = parts.next()?.parse().ok()?;
@@ -3665,6 +3686,18 @@ mod tests {
     }
 
     #[test]
+    fn ai_economy_builds_jaeger_when_only_affordable() {
+        let mut game = GameState::new();
+        // Kolonieschiff vorhanden; nur Credits fuer einen Jaeger (60) ->
+        // alles groessere ist zu teuer.
+        game.fleets[1].ships.push(Ship::new(ShipKind::Kolonieschiff));
+        game.ai_states[0].credits = 80;
+        game.ai_economy(Faction::Ai);
+        let colony = game.colonies.iter().find(|c| c.owner == Faction::Ai).unwrap();
+        assert_eq!(colony.queue[0].item, BuildItem::Ship(ShipKind::Jaeger));
+    }
+
+    #[test]
     fn ai_economy_builds_trade_center_when_affordable() {
         let mut game = GameState::new();
         game.fleets[1].ships.push(Ship::new(ShipKind::Kolonieschiff));
@@ -4082,8 +4115,8 @@ mod tests {
     #[test]
     fn replay_rejects_garbage() {
         assert!(replay_save("nicht einmal ein Spielstand").is_none());
-        assert!(replay_save("G4X9;abc;").is_none());
-        assert!(replay_save("G4X9;123;X").is_none());
+        assert!(replay_save("G4X10;abc;").is_none());
+        assert!(replay_save("G4X10;123;X").is_none());
         // Altformate (G4X1..G4X4) werden bewusst abgelehnt: die Bau-Codes
         // und Kampf-Regeln haben sich geaendert.
         assert!(replay_save("G4X1;123;E").is_none());
@@ -4094,5 +4127,6 @@ mod tests {
         assert!(replay_save("G4X6;123;E").is_none());
         assert!(replay_save("G4X7;123;E").is_none());
         assert!(replay_save("G4X8;123;E").is_none());
+        assert!(replay_save("G4X9;123;E").is_none());
     }
 }
