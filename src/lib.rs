@@ -116,6 +116,19 @@ pub async fn run() {
             game = GameState::new();
         }
 
+        // Hotkeys: E/Leertaste = Runde beenden, T = Technologie umschalten.
+        let galaxy_idle =
+            game.screen == Screen::Galaxy && !game.combat.active && game.outcome.is_none();
+        if galaxy_idle
+            && (is_key_pressed(KeyCode::E) || is_key_pressed(KeyCode::Space)
+                || is_key_pressed(KeyCode::Enter))
+        {
+            game.do_end_turn();
+        }
+        if galaxy_idle && is_key_pressed(KeyCode::T) {
+            game.screen = Screen::TechTree;
+        }
+
         // KI handelt sofort, solange die aktuelle Schiff-Position KI ist.
         run_ai_combat(&mut game);
 
