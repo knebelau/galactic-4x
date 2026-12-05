@@ -1827,7 +1827,19 @@ fn draw_galaxy(game: &GameState, mx: f32, my: f32) {
         .iter()
         .filter(|s| s.owner == Some(Faction::Player))
         .count();
-    let stats: [(&str, String, Color); 4] = [
+    let ai_sys = game
+        .galaxy
+        .systems
+        .iter()
+        .filter(|s| s.owner == Some(Faction::Ai))
+        .count();
+    let ai2_sys = game
+        .galaxy
+        .systems
+        .iter()
+        .filter(|s| s.owner == Some(Faction::Ai2))
+        .count();
+    let stats: [(&str, String, Color); 5] = [
         ("RUNDE", game.turn.to_string(), TEXT),
         (
             "CREDITS",
@@ -1843,6 +1855,11 @@ fn draw_galaxy(game: &GameState, mx: f32, my: f32) {
             "SYSTEME",
             format!("{} / {}", player_sys, game.galaxy.systems.len()),
             TEXT,
+        ),
+        (
+            "FEINDE",
+            format!("KI {} / KI2 {}", ai_sys, ai2_sys),
+            Color::new(0.95, 0.55, 0.45, 1.0),
         ),
     ];
     let mut stat_x = 216.0;
