@@ -166,6 +166,8 @@ struct GameState {
     outcome: Option<GameOutcome>,
     /// Bekanntheit der Systeme (Fog of War): Index = System-ID.
     explored: Vec<bool>,
+    /// Bekanntheit aus Sicht der KI (umgehrter Fog of War): Index = ID.
+    ai_known: Vec<bool>,
     /// Seed der Galaxie – Basis des Spielstands (siehe Speichern/Laden).
     seed: u64,
     /// Vom Spieler ausgefuehrte Befehle in chronologischer Reihenfolge.
@@ -247,6 +249,18 @@ impl GameState {
             }
         }
 
+        // KI-Wissen spiegelt die Spieler-Sensoren (kein Cheaten).
+        let mut ai_known = vec![false; galaxy.systems.len()];
+        ai_known[ai_start] = true;
+        for (a, b) in &galaxy.connections {
+            if *a == ai_start {
+                ai_known[*b] = true;
+            }
+            if *b == ai_start {
+                ai_known[*a] = true;
+            }
+        }
+
         GameState {
             galaxy,
             fleets: vec![player_fleet, ai_fleet],
@@ -266,6 +280,7 @@ impl GameState {
             tech: TechState::default(),
             outcome: None,
             explored,
+            ai_known,
             seed,
             history: Vec::new(),
         }
@@ -281,6 +296,17 @@ impl GameState {
         for s in &self.galaxy.systems {
             if self.galaxy.distance(center, s.id) <= radius {
                 self.explored[s.id] = true;
+            }
+        }
+    }
+
+    /// Beleuchtet Systeme aus Sicht DER KI (umgehrter Nebel des Krieges):
+    /// die KI greift nur Known-Systeme an, genau wie der Spieler nur
+    /// Known-Systeme sieht.
+    fn reveal_around_ai(&mut self, center: usize, radius: f32) {
+        for s in &self.galaxy.systems {
+            if self.galaxy.distance(center, s.id) <= radius {
+                self.ai_known[s.id] = true;
             }
         }
     }
@@ -567,6 +593,25 @@ impl GameState {
             };
             self.reveal_around(target_id, radius);
         }
+        // KI-Sensoren: Ankunft beleuchtet das KI-Wissen (umgehrter Fog).
+        if owner == Faction::Ai {
+            let has_scout = self
+                .fleets
+                .iter()
+                .find(|f| f.id == fleet_id)
+                .map(|f| {
+                    f.ships
+                        .iter()
+                        .any(|s| s.alive() && s.kind == ShipKind::Scout)
+                })
+                .unwrap_or(false);
+            let radius = if has_scout {
+                SENSOR_RADIUS_SCOUT
+            } else {
+                SENSOR_RADIUS_LOCAL
+            };
+            self.reveal_around_ai(target_id, radius);
+        }
         let target_name = self.galaxy.systems[target_id].name.clone();
         let target_owner = self.galaxy.systems[target_id].owner;
         if target_owner == Some(owner) {
@@ -762,7 +807,9 @@ impl GameState {
                 })
                 .unwrap_or(false);
             // Flotten mit Kolonieschiff kolonisieren das naechste neutrale
-            // System; andere Flotten greifen die naechsten Spielersysteme an.
+            // System; andere Flotten greifen die naechsten *bekannten*
+            // Spielersysteme an (umgehrter Fog of War: die KI sieht den
+            // Spieler nur ueber ihre eigenen Sensoren).
             let candidates: Vec<usize> = if has_colony_ship {
                 self.galaxy
                     .systems
@@ -774,7 +821,7 @@ impl GameState {
                 self.galaxy
                     .systems
                     .iter()
-                    .filter(|s| s.owner == Some(Faction::Player))
+                    .filter(|s| s.owner == Some(Faction::Player) && self.ai_known[s.id])
                     .map(|s| s.id)
                     .collect()
             };
@@ -2973,6 +3020,27 @@ mod tests {
             .filter(|f| f.owner == Faction::Ai)
             .all(|f| game.fleet_known(f));
         assert!(visible);
+    }
+
+    #[test]
+    fn ai_only_attacks_known_player_systems() {
+        let mut game = GameState::new();
+        let player_start = game.galaxy.player_start();
+        let ai_start = game.galaxy.ai_start();
+        // KI-Wissen strikt auf ihr Startsystem begrenzen: der Spieler ist
+        // damit unbekannt und darf nicht angegriffen werden.
+        game.ai_known = vec![false; game.galaxy.systems.len()];
+        game.ai_known[ai_start] = true;
+        game.ai_known[player_start] = false;
+        game.ai_turn();
+        for f in &game.fleets {
+            if f.owner == Faction::Ai && !f.in_transit() {
+                // Flotte darf bleiben, wo sie ist...
+                assert_eq!(f.target_id, None);
+            } else if f.owner == Faction::Ai {
+                panic!("KI-Flotte lief zu einem unbekannten System");
+            }
+        }
     }
 
     #[test]
