@@ -49,7 +49,7 @@ Der Browser-Build nutzt macroquads offizielle Web-Verteilung: der Binary-WASM
 - Planeten-Spezialisierung: Biome (Terranisch/Ozean/Wueste/Vulkanisch), Reichtum (+15/30% Credits) und Groesse (+1/+3 BC) des Heimatplaneten wirken auf das Einkommen
 - Bevoelkerungswachstum: Kolonien wachsen, wenn Nahrung >= 2 (Limit 16)
 - Zwei KI-Fraktionen (KI + KI 2, eigene Farbe): Jede hat Kolonie, Credits-/RP-Pool und Sensorwissen; baut Schiffe/Gebaeude nach (Kolonieschiff, Schlachtschiff, Handelszentrum, Bodenbatterie, Kreuzer, Bomber, Zerstoerer, Jaeger, Scout) und forscht selbst (Antrieb, Industrie); die Fraktionen kaempfen auch gegeneinander (KI-vs-KI-Kampf wird automatisch abgewickelt); Eroberung zerstoert die gegnerische Kolonie im System
-- Technologiebaum (Top-Bar-Button): 3 Kategorien x 2 Stufen (Antrieb, Waffen, Industrie), RP-basiert
+- Technologiebaum (Top-Bar-Button): 4 Kategorien x 2 Stufen (Antrieb, Waffen, Industrie, Panzerung), RP-basiert; Panzerung gibt +10% Huelle pro Stufe im Taktikkampf
 - Flotten-Bewegung: Flotte anklicken -> System anklicken; unterwegs: gestrichelte Route; Ankunft bei gegnerischem System löst Kampf aus
 - Fog of War (beide Seiten): Unbekannte Systeme erscheinen als „?“; Startsystem + direkte Nachbarn sind anfangs bekannt. Ankünfte beleuchten das Zielsystem – Scouts mit erhoehter Sensorreichweite (0.32) statt lokal (0.14). Feindflotten werden nur an bekannten Standorten gezeichnet; die KI greift nur uber ihre eigenen Sensoren bekannte Spielersysteme an (kein Cheaten)
 - Kolonisation: Ein Kolonieschiff in einem neutralen System lassen -> neue Kolonie (Schiff wird verbraucht); ohne Kolonieschiff bleibt das System frei

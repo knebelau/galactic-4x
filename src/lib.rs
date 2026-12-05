@@ -492,7 +492,7 @@ impl GameState {
 
     /// Serialisiert den Spielstand: Header + Seed + Befehle.
     fn to_save_string(&self) -> String {
-        let mut out = String::from("G4X10;");
+        let mut out = String::from("G4X11;");
         out.push_str(&self.seed.to_string());
         out.push(';');
         let cmds: Vec<String> = self.history.iter().map(|c| c.encode()).collect();
@@ -691,6 +691,32 @@ impl GameState {
     }
 
     /// Verarbeitet eine Flottenankunft. Gibt true zurück, wenn ein Kampf ausgelöst wurde.
+    /// Technologie-Zustand einer Fraktion (Spieler oder KI).
+    fn tech_state(&self, faction: Faction) -> &TechState {
+        match faction {
+            Faction::Player => &self.tech,
+            Faction::Ai => &self.ai_states[0].tech,
+            Faction::Ai2 => &self.ai_states[1].tech,
+        }
+    }
+
+    /// Panzerung-Technologie: +10% Huelle pro Stufe (im Taktikkampf).
+    fn apply_armor_bonus(&mut self) {
+        let levels: Vec<i32> = self
+            .combat
+            .ships
+            .iter()
+            .map(|s| self.tech_state(s.faction).panzerung as i32)
+            .collect();
+        for (s, level) in self.combat.ships.iter_mut().zip(levels) {
+            if level > 0 {
+                let bonus = s.max_hull * level / 10;
+                s.hull += bonus;
+                s.max_hull += bonus;
+            }
+        }
+    }
+
     fn process_arrival(&mut self, fleet_id: u32, owner: Faction, target_id: usize) -> bool {
         // Spieler-Sensoren: Ankunft beleuchtet das Zielsystem – Scouts mit
         // erhoehter Sensorreichweite, andere nur lokal.
@@ -800,6 +826,7 @@ impl GameState {
                     0
                 };
                 self.combat.activate(target_id, &a, &d, bonus);
+                self.apply_armor_bonus();
                 self.screen = Screen::Combat;
                 self.log.push(format!("Kampf ausgeloest in {}", target_name));
                 return true;
@@ -1026,6 +1053,8 @@ impl GameState {
             TechId::AntriebStufe2,
             TechId::IndustrieStufe1,
             TechId::IndustrieStufe2,
+            TechId::PanzerungStufe1,
+            TechId::PanzerungStufe2,
         ];
         for id in order {
             let category = id.category();
@@ -1419,11 +1448,12 @@ fn colony_panel_click(game: &mut GameState, mx: f32, my: f32) {
 
 // ── Technologie-Baum ─────────────────────────────────────────────────────
 
-fn tech_categories() -> [TechCategory; 3] {
+fn tech_categories() -> [TechCategory; 4] {
     [
         TechCategory::Antrieb,
         TechCategory::Waffen,
         TechCategory::Industrie,
+        TechCategory::Panzerung,
     ]
 }
 
@@ -1435,13 +1465,15 @@ fn tech_id_for(category: TechCategory, stage: u8) -> TechId {
         (TechCategory::Waffen, 2) => TechId::WaffenStufe2,
         (TechCategory::Industrie, 1) => TechId::IndustrieStufe1,
         (TechCategory::Industrie, 2) => TechId::IndustrieStufe2,
+        (TechCategory::Panzerung, 1) => TechId::PanzerungStufe1,
+        (TechCategory::Panzerung, 2) => TechId::PanzerungStufe2,
         _ => TechId::AntriebStufe1,
     }
 }
 
 fn tech_tree_rects(sw: f32) -> Vec<(TechId, f32, f32, f32, f32)> {
     let categories = tech_categories();
-    let col_w = (sw - 60.0) / 3.0;
+    let col_w = (sw - 60.0) / 4.0;
     let mut out = Vec::new();
     for (i, cat) in categories.iter().enumerate() {
         let cx = 30.0 + i as f32 * col_w;
@@ -2616,7 +2648,7 @@ fn draw_tech_tree(game: &GameState, mx: f32, my: f32) {
     draw_button(&close, (mx, my));
 
     let categories = tech_categories();
-    let col_w = (sw - 60.0) / 3.0;
+    let col_w = (sw - 60.0) / 4.0;
     // Verbinder-Linien zwischen den Stufen (zuerst zeichnen, damit die
     // Knospen darueber liegen)
     for i in 0..categories.len() {
@@ -3322,7 +3354,7 @@ impl SaveCommand {
 /// Daten ungueltig sind.
 fn replay_save(data: &str) -> Option<GameState> {
     let mut parts = data.split(';');
-    if parts.next()? != "G4X10" {
+    if parts.next()? != "G4X11" {
         return None;
     }
     let seed: u64 = parts.next()?.parse().ok()?;
@@ -3994,6 +4026,57 @@ mod tests {
         assert_eq!(game.ai_states[0].tech.antrieb, 2);
         game.ai_research(Faction::Ai);
         assert_eq!(game.ai_states[0].tech.industrie, 1);
+        game.ai_research(Faction::Ai);
+        assert_eq!(game.ai_states[0].tech.industrie, 2);
+        // Nach Industrie folgt die Panzerung.
+        game.ai_research(Faction::Ai);
+        assert_eq!(game.ai_states[0].tech.panzerung, 1);
+    }
+
+    #[test]
+    fn purchase_armor_tech() {
+        let mut game = GameState::new();
+        game.rp = 100;
+        assert!(game.purchase_tech(TechId::PanzerungStufe1));
+        assert_eq!(game.tech.panzerung, 1);
+        // Stufe 2 kostet 90 RP - nicht genug vorhanden.
+        assert!(!game.purchase_tech(TechId::PanzerungStufe2));
+    }
+
+    #[test]
+    fn armor_bonus_applies_in_combat() {
+        let mut game = GameState::new();
+        let a = game
+            .fleets
+            .iter()
+            .find(|f| f.owner == Faction::Player)
+            .unwrap()
+            .clone();
+        let d = game
+            .fleets
+            .iter()
+            .find(|f| f.owner == Faction::Ai)
+            .unwrap()
+            .clone();
+        // Ohne Panzerung: Huelle unveraendert.
+        game.combat.activate(0, &a, &d, 0);
+        game.apply_armor_bonus();
+        assert!(game
+            .combat
+            .ships
+            .iter()
+            .all(|s| s.max_hull == s.kind.hull()));
+        game.combat.deactivate();
+        // Mit Panzerung II: +20% Huelle (fuer beide Seiten).
+        game.tech.panzerung = 2;
+        game.ai_states[0].tech.panzerung = 2;
+        game.combat.activate(0, &a, &d, 0);
+        game.apply_armor_bonus();
+        assert!(game
+            .combat
+            .ships
+            .iter()
+            .all(|s| s.max_hull == s.kind.hull() * 12 / 10));
     }
 
     #[test]
@@ -4206,8 +4289,8 @@ mod tests {
     #[test]
     fn replay_rejects_garbage() {
         assert!(replay_save("nicht einmal ein Spielstand").is_none());
-        assert!(replay_save("G4X10;abc;").is_none());
-        assert!(replay_save("G4X10;123;X").is_none());
+        assert!(replay_save("G4X11;abc;").is_none());
+        assert!(replay_save("G4X11;123;X").is_none());
         // Altformate (G4X1..G4X4) werden bewusst abgelehnt: die Bau-Codes
         // und Kampf-Regeln haben sich geaendert.
         assert!(replay_save("G4X1;123;E").is_none());
@@ -4219,5 +4302,6 @@ mod tests {
         assert!(replay_save("G4X7;123;E").is_none());
         assert!(replay_save("G4X8;123;E").is_none());
         assert!(replay_save("G4X9;123;E").is_none());
+        assert!(replay_save("G4X10;123;E").is_none());
     }
 }

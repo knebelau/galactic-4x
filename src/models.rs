@@ -601,6 +601,7 @@ pub enum TechCategory {
     Antrieb,
     Waffen,
     Industrie,
+    Panzerung,
 }
 
 impl TechCategory {
@@ -609,6 +610,7 @@ impl TechCategory {
             TechCategory::Antrieb => "Antrieb",
             TechCategory::Waffen => "Waffen",
             TechCategory::Industrie => "Industrie",
+            TechCategory::Panzerung => "Panzerung",
         }
     }
 
@@ -617,6 +619,7 @@ impl TechCategory {
             TechCategory::Antrieb => "Flotten unterwegs schneller",
             TechCategory::Waffen => "Schaden +25%/Stufe",
             TechCategory::Industrie => "Credits +25%/Stufe",
+            TechCategory::Panzerung => "Huelle +10%/Stufe (Kampf)",
         }
     }
 }
@@ -629,6 +632,8 @@ pub enum TechId {
     WaffenStufe2,
     IndustrieStufe1,
     IndustrieStufe2,
+    PanzerungStufe1,
+    PanzerungStufe2,
 }
 
 impl TechId {
@@ -637,6 +642,7 @@ impl TechId {
             TechId::AntriebStufe1 | TechId::AntriebStufe2 => TechCategory::Antrieb,
             TechId::WaffenStufe1 | TechId::WaffenStufe2 => TechCategory::Waffen,
             TechId::IndustrieStufe1 | TechId::IndustrieStufe2 => TechCategory::Industrie,
+            TechId::PanzerungStufe1 | TechId::PanzerungStufe2 => TechCategory::Panzerung,
         }
     }
 
@@ -645,7 +651,11 @@ impl TechId {
             TechId::AntriebStufe1
             | TechId::WaffenStufe1
             | TechId::IndustrieStufe1 => 1,
-            TechId::AntriebStufe2 | TechId::WaffenStufe2 | TechId::IndustrieStufe2 => 2,
+            TechId::AntriebStufe2
+            | TechId::WaffenStufe2
+            | TechId::IndustrieStufe2
+            | TechId::PanzerungStufe2 => 2,
+            TechId::PanzerungStufe1 => 1,
         }
     }
 
@@ -657,6 +667,8 @@ impl TechId {
             TechId::WaffenStufe2 => "Plasma-Kanonen",
             TechId::IndustrieStufe1 => "Industrielle Skalierung",
             TechId::IndustrieStufe2 => "Fabrikautomation",
+            TechId::PanzerungStufe1 => "Panzerung I",
+            TechId::PanzerungStufe2 => "Panzerung II",
         }
     }
 
@@ -668,6 +680,8 @@ impl TechId {
             TechId::WaffenStufe2 => "+50% Schaden",
             TechId::IndustrieStufe1 => "+25% Credits",
             TechId::IndustrieStufe2 => "+50% Credits",
+            TechId::PanzerungStufe1 => "+10% Huelle",
+            TechId::PanzerungStufe2 => "+20% Huelle",
         }
     }
 
@@ -675,8 +689,12 @@ impl TechId {
         match self {
             TechId::AntriebStufe1
             | TechId::WaffenStufe1
-            | TechId::IndustrieStufe1 => 40,
-            TechId::AntriebStufe2 | TechId::WaffenStufe2 | TechId::IndustrieStufe2 => 90,
+            | TechId::IndustrieStufe1
+            | TechId::PanzerungStufe1 => 40,
+            TechId::AntriebStufe2
+            | TechId::WaffenStufe2
+            | TechId::IndustrieStufe2
+            | TechId::PanzerungStufe2 => 90,
         }
     }
 
@@ -688,6 +706,8 @@ impl TechId {
             TechId::WaffenStufe2,
             TechId::IndustrieStufe1,
             TechId::IndustrieStufe2,
+            TechId::PanzerungStufe1,
+            TechId::PanzerungStufe2,
         ]
     }
 }
@@ -697,6 +717,7 @@ pub struct TechState {
     pub antrieb: u8,
     pub waffen: u8,
     pub industrie: u8,
+    pub panzerung: u8,
 }
 
 impl TechState {
@@ -705,6 +726,7 @@ impl TechState {
             TechCategory::Antrieb => self.antrieb,
             TechCategory::Waffen => self.waffen,
             TechCategory::Industrie => self.industrie,
+            TechCategory::Panzerung => self.panzerung,
         }
     }
 
@@ -713,6 +735,7 @@ impl TechState {
             TechCategory::Antrieb => self.antrieb = level,
             TechCategory::Waffen => self.waffen = level,
             TechCategory::Industrie => self.industrie = level,
+            TechCategory::Panzerung => self.panzerung = level,
         }
     }
 }
