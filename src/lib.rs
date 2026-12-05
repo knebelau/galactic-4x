@@ -1920,9 +1920,9 @@ fn draw_galaxy(game: &GameState, mx: f32, my: f32) {
         if let Some(system) = game.galaxy.systems.get(sid) {
             if game.is_explored(sid) {
                 let px = map_x + 18.0;
-                let py = my_ + mh - 184.0;
+                let py = my_ + mh - 208.0;
                 let pw = 252.0;
-                draw_panel(px, py, pw, 168.0);
+                draw_panel(px, py, pw, 192.0);
                 draw_text_shadow(px + 12.0, py + 24.0, 15.0, &system.name, GOLD);
                 let owner_label = match system.owner {
                     Some(f) => f.label(),
@@ -1951,6 +1951,21 @@ fn draw_galaxy(game: &GameState, mx: f32, my: f32) {
                         11.0,
                         Color::new(0.75, 0.82, 0.92, 1.0),
                     );
+                }
+                // Gebaeude der Kolonie (falls vorhanden)
+                if let Some(colony) = game.colonies.iter().find(|c| c.system_id == sid) {
+                    if !colony.buildings.is_empty() {
+                        let labels: Vec<&str> =
+                            colony.buildings.iter().map(|b| b.label()).collect();
+                        let shown: Vec<&str> = labels.iter().take(3).copied().collect();
+                        let suffix = if labels.len() > 3 { "..." } else { "" };
+                        draw_kv_row(
+                            px + 12.0,
+                            py + 168.0,
+                            "Gebaeude",
+                            &format!("{}{}", shown.join(", "), suffix),
+                        );
+                    }
                 }
             }
         }
