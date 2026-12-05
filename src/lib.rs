@@ -821,6 +821,14 @@ impl GameState {
                         matches!(q.item, BuildItem::Building(BuildingKind::Handelszentrum))
                     }))
         });
+        // Bodenbatterie: Verteidigung, ebenfalls nur einmal.
+        let mut battery_planned = self.colonies.iter().any(|c| {
+            c.owner == Faction::Ai
+                && (c.has_building(BuildingKind::Bodenbatterie)
+                    || c.queue
+                        .iter()
+                        .any(|q| matches!(q.item, BuildItem::Building(BuildingKind::Bodenbatterie))))
+        });
         for ci in ai_colony_indices {
             if !self.colonies[ci].queue.is_empty() {
                 continue;
@@ -837,6 +845,11 @@ impl GameState {
             {
                 trade_center_planned = true;
                 BuildItem::Building(BuildingKind::Handelszentrum)
+            } else if !battery_planned
+                && self.ai_credits >= BuildingKind::Bodenbatterie.cost() + 60
+            {
+                battery_planned = true;
+                BuildItem::Building(BuildingKind::Bodenbatterie)
             } else if self.ai_credits >= ShipKind::Kreuzer.cost() && ai_ships < 8 {
                 BuildItem::Ship(ShipKind::Kreuzer)
             } else if self.ai_credits >= ShipKind::Zerstoerer.cost() && ai_ships < 8 {
@@ -3425,6 +3438,33 @@ mod tests {
         assert_eq!(
             colony.queue[0].item,
             BuildItem::Building(BuildingKind::Handelszentrum)
+        );
+    }
+
+    #[test]
+    fn ai_economy_builds_battery_after_trade_center() {
+        let mut game = GameState::new();
+        game.fleets[1].ships.push(Ship::new(ShipKind::Kolonieschiff));
+        // Runde 1: Handelszentrum.
+        game.ai_credits = 200;
+        game.ai_economy();
+        let idx = game
+            .colonies
+            .iter()
+            .position(|c| c.owner == Faction::Ai)
+            .unwrap();
+        assert_eq!(
+            game.colonies[idx].queue[0].item,
+            BuildItem::Building(BuildingKind::Handelszentrum)
+        );
+        // Runde 2: Handelszentrum gilt als fertig -> Bodenbatterie.
+        game.colonies[idx].queue.clear();
+        game.colonies[idx].buildings.push(BuildingKind::Handelszentrum);
+        game.ai_credits = 200;
+        game.ai_economy();
+        assert_eq!(
+            game.colonies[idx].queue[0].item,
+            BuildItem::Building(BuildingKind::Bodenbatterie)
         );
     }
 
