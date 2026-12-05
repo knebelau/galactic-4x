@@ -15,7 +15,8 @@ use macroquad::prelude::*;
 use models::*;
 use ui::{
     draw_bar, draw_button, draw_circle_button, draw_centered_text, draw_kv_row, draw_panel,
-    draw_section_header, Button,
+    draw_section_header, draw_text_shadow, text_width, Button, CYAN, GOLD, GOLD_DIM, GREEN,
+    PANEL_BORDER, RED, TEXT, TEXT_DIM,
 };
 
 const TOP_BAR_H: f32 = 46.0;
@@ -1351,7 +1352,7 @@ fn finish_combat(game: &mut GameState) {
 // ---------------------------------------------------------------------------
 
 fn draw(game: &GameState, mx: f32, my: f32) {
-    clear_background(Color::new(0.03, 0.04, 0.09, 1.0));
+    clear_background(Color::new(0.02, 0.03, 0.07, 1.0));
     draw_background_stars(game);
     match game.screen {
         Screen::Galaxy => draw_galaxy(game, mx, my),
@@ -1366,26 +1367,30 @@ fn draw(game: &GameState, mx: f32, my: f32) {
 fn draw_outcome_overlay(game: &GameState, outcome: GameOutcome, mx: f32, my: f32) {
     let sw = screen_width();
     let sh = screen_height();
-    draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.0, 0.0, 0.0, 0.72));
+    draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.0, 0.0, 0.0, 0.78));
+    // Zentraler Panel-Rahmen
+    let pw = 420.0;
+    let ph = 230.0;
+    draw_panel(sw / 2.0 - pw / 2.0, sh / 2.0 - 130.0, pw, ph);
     let (title, color) = match outcome {
-        GameOutcome::Victory => ("SIEG!", Color::new(0.4, 1.0, 0.5, 1.0)),
-        GameOutcome::Defeat => ("NIEDERLAGE", Color::new(1.0, 0.4, 0.3, 1.0)),
+        GameOutcome::Victory => ("SIEG!", GOLD),
+        GameOutcome::Defeat => ("NIEDERLAGE", RED),
     };
-    draw_centered_text(title, sw / 2.0, sh / 2.0 - 40.0, 46.0, color);
+    draw_centered_text(title, sw / 2.0, sh / 2.0 - 62.0, 40.0, color);
     let subtitle = match outcome {
         GameOutcome::Victory => "Die gesamte Galaxie gehoert dir.",
         GameOutcome::Defeat => "Alle Spielersysteme sind verloren.",
     };
-    draw_centered_text(subtitle, sw / 2.0, sh / 2.0 + 4.0, 18.0, WHITE);
-    let btn = Button::new(sw / 2.0 - 110.0, sh / 2.0 + 20.0, 220.0, 44.0, "Neues Spiel");
+    draw_centered_text(subtitle, sw / 2.0, sh / 2.0 + 2.0, 15.0, TEXT);
+    let btn = Button::new(sw / 2.0 - 110.0, sh / 2.0 + 34.0, 220.0, 44.0, "Neues Spiel");
     draw_button(&btn, (mx, my));
     let hint = format!("Runde {}", game.turn);
     draw_centered_text(
         &hint,
         sw / 2.0,
-        sh / 2.0 + 84.0,
-        14.0,
-        Color::new(0.6, 0.7, 0.8, 1.0),
+        sh / 2.0 + 96.0,
+        13.0,
+        TEXT_DIM,
     );
 }
 
@@ -1403,53 +1408,79 @@ fn draw_galaxy(game: &GameState, mx: f32, my: f32) {
     let sw = screen_width();
     let (_, my_, mw, mh) = game.map_rect();
 
-    // Top-Bar
-    draw_rectangle(0.0, 0.0, sw, TOP_BAR_H, Color::new(0.06, 0.09, 0.16, 0.97));
-    draw_rectangle_lines(0.0, TOP_BAR_H - 1.0, sw, 1.0, 1.0, Color::new(0.30, 0.45, 0.65, 0.8));
-    draw_text("GALACTIC 4X", 14.0, 30.0, 18.0, Color::new(0.85, 0.92, 1.00, 1.0));
-    let tech_btn = Button::new(sw - 160.0, 7.0, 150.0, 32.0, "Technologie");
+    // Top-Bar (MoO2-Look: Stahlblau + Gold-Akzente)
+    draw_rectangle(0.0, 0.0, sw, TOP_BAR_H, Color::new(0.05, 0.08, 0.14, 0.98));
+    draw_line(0.0, 1.0, sw, 1.0, 1.0, Color::new(0.35, 0.48, 0.68, 0.6));
+    draw_line(0.0, TOP_BAR_H - 1.5, sw, TOP_BAR_H - 1.5, 1.5, GOLD_DIM);
+    draw_text_shadow(14.0, 30.0, 19.0, "GALACTIC 4X", GOLD);
+    // Trennlinie nach dem Titel
+    draw_line(196.0, 9.0, 196.0, TOP_BAR_H - 9.0, 1.0, Color::new(0.35, 0.48, 0.68, 0.5));
+    let tech_btn = Button::new(sw - 168.0, 8.0, 154.0, 30.0, "Technologie");
     draw_button(&tech_btn, (mx, my));
-    draw_text(&format!("Runde {}", game.turn), 250.0, 30.0, 15.0, WHITE);
+
+    // Statistik-Gruppen: kleines Label + grosser Wert
     let (inc_c, inc_r) = game.total_income();
-    draw_text(
-        &format!("BC: {} (+{})", game.credits, inc_c),
-        400.0,
-        30.0,
-        15.0,
-        Color::new(1.0, 0.85, 0.45, 1.0),
-    );
-    draw_text(
-        &format!("RP: {} (+{})", game.rp, inc_r),
-        580.0,
-        30.0,
-        15.0,
-        Color::new(0.45, 0.85, 1.00, 1.0),
-    );
     let player_sys = game
         .galaxy
         .systems
         .iter()
         .filter(|s| s.owner == Some(Faction::Player))
         .count();
-    draw_text(
-        &format!("Systeme {}/{}", player_sys, game.galaxy.systems.len()),
-        760.0,
-        30.0,
-        15.0,
-        Color::new(0.75, 0.85, 0.95, 1.0),
-    );
+    let stats: [(&str, String, Color); 4] = [
+        ("RUNDE", game.turn.to_string(), TEXT),
+        (
+            "CREDITS",
+            format!("{}  (+{})", game.credits, inc_c),
+            GOLD,
+        ),
+        (
+            "FORSCHUNG",
+            format!("{}  (+{})", game.rp, inc_r),
+            CYAN,
+        ),
+        (
+            "SYSTEME",
+            format!("{} / {}", player_sys, game.galaxy.systems.len()),
+            TEXT,
+        ),
+    ];
+    let mut stat_x = 216.0;
+    for (label, value, color) in stats {
+        draw_text(label, stat_x, 18.0, 9.5, TEXT_DIM);
+        draw_text_shadow(stat_x, 37.0, 14.5, &value, color);
+        stat_x += text_width(&value, 14.5) + 46.0;
+    }
+
+    // Sternenkarten-Rahmen mit goldenen Ecken
+    let (map_x, map_y, map_w, map_h) = game.map_rect();
+    let fx = map_x + 10.0;
+    let fy = map_y + 10.0;
+    let fw = map_w - 20.0;
+    let fh = map_h - 20.0;
+    draw_rectangle_lines(fx, fy, fw, fh, 1.0, Color::new(0.25, 0.35, 0.52, 0.5));
+    let tick = 14.0;
+    for (tx, ty, dx, dy) in [
+        (fx, fy, 1.0, 1.0),
+        (fx + fw, fy, -1.0, 1.0),
+        (fx, fy + fh, 1.0, -1.0),
+        (fx + fw, fy + fh, -1.0, -1.0),
+    ] {
+        draw_line(tx, ty, tx + tick * dx, ty, 2.0, GOLD_DIM);
+        draw_line(tx, ty, tx, ty + tick * dy, 2.0, GOLD_DIM);
+    }
 
     // Verbindungen
     for (a, b) in &game.galaxy.connections {
         let (ax, ay) = game.system_pos(&game.galaxy.systems[*a]);
         let (bx, by) = game.system_pos(&game.galaxy.systems[*b]);
-        draw_line(ax, ay, bx, by, 1.5, Color::new(0.25, 0.35, 0.55, 0.45));
+        draw_line(ax, ay, bx, by, 1.5, Color::new(0.28, 0.40, 0.60, 0.40));
     }
 
     // Reichweitenkreise fuer die ausgewaehlte Flotte
     draw_range_circles(game);
 
     // Systeme
+    let pulse = (1.0 + 0.07 * get_time().sin()) as f32;
     for system in &game.galaxy.systems {
         let (sx, sy) = game.system_pos(system);
         if !game.is_explored(system.id) {
@@ -1480,9 +1511,9 @@ fn draw_galaxy(game: &GameState, mx: f32, my: f32) {
             draw_circle_lines(
                 sx,
                 sy,
-                STAR_GLOW_RADIUS + 10.0,
+                (STAR_GLOW_RADIUS + 10.0) * pulse,
                 2.5,
-                Color::new(1.0, 0.95, 0.4, 1.0),
+                GOLD,
             );
         }
         for (i, planet) in system.planets.iter().enumerate() {
@@ -1492,15 +1523,18 @@ fn draw_galaxy(game: &GameState, mx: f32, my: f32) {
             let py = sy + angle.sin() * pr;
             draw_circle(px, py, 3.5, planet.biome.color());
         }
-        draw_circle(sx, sy, STAR_GLOW_RADIUS, Color::new(1.0, 1.0, 1.0, 0.12));
+        // Stern: Glow (zwei Schichten) + heisser Kern
+        draw_circle(sx, sy, STAR_GLOW_RADIUS, Color::new(1.0, 1.0, 1.0, 0.10));
+        draw_circle(sx, sy, STAR_GLOW_RADIUS * 0.62, Color::new(1.0, 1.0, 1.0, 0.10));
         draw_circle(sx, sy, STAR_RADIUS, system.star_color.color());
-        let name_w = system.name.len() as f32 * 13.0 * 0.55;
-        draw_text(
-            &system.name,
+        draw_circle(sx, sy, 3.5, Color::new(1.0, 1.0, 1.0, 0.85));
+        let name_w = text_width(&system.name, 13.0);
+        draw_text_shadow(
             sx - name_w / 2.0,
             sy + STAR_GLOW_RADIUS + 24.0,
             13.0,
-            Color::new(0.85, 0.90, 1.00, 1.0),
+            &system.name,
+            TEXT,
         );
     }
 
@@ -1522,9 +1556,9 @@ fn draw_galaxy(game: &GameState, mx: f32, my: f32) {
                 draw_circle_lines(
                     fx,
                     fy,
-                    15.0,
+                    15.0 * ((1.0 + 0.07 * get_time().sin()) as f32),
                     2.0,
-                    Color::new(1.0, 0.95, 0.4, 1.0),
+                    GOLD,
                 );
             }
         }
@@ -1532,13 +1566,9 @@ fn draw_galaxy(game: &GameState, mx: f32, my: f32) {
 
     // Flotten-Hinweis
     if game.selected_fleet.is_some() {
-        draw_text(
-            "Ziel wählen: klicke ein System",
-            mw / 2.0 - 95.0,
-            my_ + 24.0,
-            13.0,
-            Color::new(1.0, 0.95, 0.4, 1.0),
-        );
+        let hint = "Ziel waehlen: klicke ein System";
+        let hw = text_width(hint, 13.0);
+        draw_text_shadow(mw / 2.0 - hw / 2.0, my_ + 24.0, 13.0, hint, GOLD);
     }
 
     // Runde beenden
@@ -1895,19 +1925,36 @@ fn draw_colony_panel(game: &GameState, mx: f32, my: f32) {
         }
     }
 
-    // Bauen
+    // Bauen (MoO2-Knopf-Look: Verlauf + Bevel + Gold-Rahmen bei Hover)
     draw_section_header(layout.cx, layout.build_header_y, layout.cw, "Bauen");
     for (bx, by, bw, bh, item) in &layout.build_rects {
         let hover = mx >= *bx && mx <= *bx + *bw && my >= *by && my <= *by + *bh;
-        let bg = if hover {
-            Color::new(0.25, 0.45, 0.55, 1.0)
+        let (bg_top, bg_bottom) = if hover {
+            (
+                Color::new(0.27, 0.41, 0.60, 1.0),
+                Color::new(0.18, 0.28, 0.44, 1.0),
+            )
         } else {
-            Color::new(0.14, 0.20, 0.30, 1.0)
+            (
+                Color::new(0.16, 0.23, 0.36, 1.0),
+                Color::new(0.10, 0.15, 0.26, 1.0),
+            )
         };
-        draw_rectangle(*bx, *by, *bw, *bh, bg);
-        draw_rectangle_lines(*bx, *by, *bw, *bh, 1.2, Color::new(0.40, 0.55, 0.75, 0.9));
-        let label = format!("{}  {} BC", item.label(), item.cost());
-        draw_text(&label, bx + 10.0, by + 17.0, 12.0, WHITE);
+        draw_rectangle(*bx, *by, *bw, *bh * 0.5, bg_top);
+        draw_rectangle(*bx, *by + *bh * 0.5, *bw, *bh * 0.5, bg_bottom);
+        let border = if hover { GOLD } else { PANEL_BORDER };
+        draw_rectangle_lines(*bx, *by, *bw, *bh, 1.0, border);
+        let label = item.label();
+        draw_text_shadow(bx + 10.0, by + 17.0, 12.0, label, TEXT);
+        let cost_text = format!("{} BC", item.cost());
+        let cost_w = text_width(&cost_text, 11.0);
+        draw_text_shadow(
+            bx + bw - cost_w - 10.0,
+            by + 17.0,
+            11.0,
+            &cost_text,
+            GOLD_DIM,
+        );
     }
 
     // Schließen
@@ -1917,21 +1964,30 @@ fn draw_colony_panel(game: &GameState, mx: f32, my: f32) {
 fn draw_tech_tree(game: &GameState, mx: f32, my: f32) {
     let sw = screen_width();
     let sh = screen_height();
-    draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.03, 0.05, 0.10, 0.97));
+    draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.025, 0.04, 0.085, 0.97));
 
-    draw_text("TECHNOLOGIEBAUM", 30.0, 44.0, 26.0, WHITE);
-    draw_text(
-        &format!("RP: {}", game.rp),
-        sw - 150.0,
-        44.0,
-        16.0,
-        Color::new(0.45, 0.85, 1.00, 1.0),
-    );
-    let close = Button::new(sw - 120.0, 10.0, 100.0, 32.0, "Schließen");
+    draw_text_shadow(30.0, 44.0, 24.0, "TECHNOLOGIEBAUM", GOLD);
+    let rp_label = format!("RP: {}", game.rp);
+    draw_text_shadow(sw - 150.0, 42.0, 15.0, &rp_label, CYAN);
+    let close = Button::new(sw - 120.0, 8.0, 100.0, 30.0, "Schliessen");
     draw_button(&close, (mx, my));
 
     let categories = tech_categories();
     let col_w = (sw - 60.0) / 3.0;
+    // Verbinder-Linien zwischen den Stufen (zuerst zeichnen, damit die
+    // Knospen darueber liegen)
+    for i in 0..categories.len() {
+        let cx = 30.0 + i as f32 * col_w;
+        let mid_x = cx + 4.0 + (col_w - 20.0) / 2.0;
+        draw_line(
+            mid_x,
+            70.0 + 52.0 + 86.0,
+            mid_x,
+            70.0 + 52.0 + 96.0,
+            2.0,
+            Color::new(0.40, 0.53, 0.74, 0.8),
+        );
+    }
     for (i, cat) in categories.iter().enumerate() {
         let cx = 30.0 + i as f32 * col_w;
         let cy = 70.0;
@@ -1941,7 +1997,7 @@ fn draw_tech_tree(game: &GameState, mx: f32, my: f32) {
             cx + 8.0,
             cy + 40.0,
             12.0,
-            Color::new(0.65, 0.75, 0.88, 1.0),
+            TEXT_DIM,
         );
         let level = game.tech.level(*cat);
         for stage in 1..=2u8 {
@@ -1950,56 +2006,72 @@ fn draw_tech_tree(game: &GameState, mx: f32, my: f32) {
             let btn = Button::new(cx + 4.0, by, col_w - 20.0, 86.0, tech_id.name());
             let purchased = level >= stage;
             let available = level == stage - 1;
-            let hover = btn.contains(mx, my);
-            let bg = if purchased {
-                Color::new(0.16, 0.38, 0.22, 1.0)
+            let hover = available && btn.contains(mx, my);
+            let (bg_top, bg_bottom, border) = if purchased {
+                (
+                    Color::new(0.16, 0.36, 0.24, 1.0),
+                    Color::new(0.11, 0.26, 0.17, 1.0),
+                    GREEN,
+                )
             } else if available {
                 if hover {
-                    Color::new(0.25, 0.45, 0.55, 1.0)
+                    (
+                        Color::new(0.27, 0.41, 0.60, 1.0),
+                        Color::new(0.18, 0.28, 0.44, 1.0),
+                        GOLD,
+                    )
                 } else {
-                    Color::new(0.14, 0.20, 0.30, 1.0)
+                    (
+                        Color::new(0.16, 0.23, 0.36, 1.0),
+                        Color::new(0.10, 0.15, 0.26, 1.0),
+                        PANEL_BORDER,
+                    )
                 }
             } else {
-                Color::new(0.10, 0.13, 0.20, 1.0)
+                (
+                    Color::new(0.09, 0.12, 0.19, 1.0),
+                    Color::new(0.07, 0.09, 0.15, 1.0),
+                    Color::new(0.28, 0.33, 0.43, 1.0),
+                )
             };
-            draw_rectangle(btn.x, btn.y, btn.w, btn.h, bg);
-            draw_rectangle_lines(
-                btn.x,
-                btn.y,
-                btn.w,
-                btn.h,
-                1.5,
-                if purchased {
-                    Color::new(0.45, 0.9, 0.55, 1.0)
-                } else if available {
-                    Color::new(0.60, 0.85, 1.00, 1.0)
-                } else {
-                    Color::new(0.30, 0.35, 0.45, 1.0)
-                },
+            draw_rectangle(btn.x, btn.y, btn.w, btn.h * 0.5, bg_top);
+            draw_rectangle(btn.x, btn.y + btn.h * 0.5, btn.w, btn.h * 0.5, bg_bottom);
+            draw_rectangle_lines(btn.x, btn.y, btn.w, btn.h, 1.0, border);
+            let name_color = if purchased {
+                GREEN
+            } else if available {
+                TEXT
+            } else {
+                TEXT_DIM
+            };
+            draw_text_shadow(
+                btn.x + 12.0,
+                btn.y + 22.0,
+                15.0,
+                tech_id.name(),
+                name_color,
             );
-            draw_text(tech_id.name(), btn.x + 12.0, btn.y + 22.0, 15.0, WHITE);
             draw_text(
                 tech_id.description(),
                 btn.x + 12.0,
                 btn.y + 40.0,
                 12.0,
-                Color::new(0.70, 0.80, 0.92, 1.0),
+                TEXT_DIM,
             );
-            let status = if purchased {
-                "Erforscht".to_string()
+            let (status, status_color) = if purchased {
+                ("Erforscht".to_string(), GREEN)
             } else if available {
-                format!("{} RP – klicken", tech_id.cost())
+                (format!("{} RP - klicken", tech_id.cost()), GOLD)
             } else {
-                "Gesperrt".to_string()
+                ("Gesperrt".to_string(), TEXT_DIM)
             };
-            let status_color = if purchased {
-                Color::new(0.45, 0.9, 0.55, 1.0)
-            } else if available {
-                Color::new(1.0, 0.85, 0.4, 1.0)
-            } else {
-                Color::new(0.45, 0.50, 0.60, 1.0)
-            };
-            draw_text(&status, btn.x + 12.0, btn.y + 62.0, 12.0, status_color);
+            draw_text_shadow(
+                btn.x + 12.0,
+                btn.y + 62.0,
+                12.0,
+                &status,
+                status_color,
+            );
         }
     }
 }
@@ -2009,13 +2081,13 @@ fn draw_combat(game: &GameState, mx: f32, my: f32) {
     let sh = screen_height();
     draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.02, 0.03, 0.06, 0.97));
 
-    draw_text("TAKTISCHER KAMPF", 24.0, 32.0, 22.0, WHITE);
+    draw_text_shadow(24.0, 34.0, 20.0, "TAKTISCHER KAMPF", GOLD);
     draw_text(
         &format!("Runde {}", game.combat.round),
         sw - 140.0,
         32.0,
         14.0,
-        WHITE,
+        TEXT_DIM,
     );
 
     let grid_w = GRID_W as f32 * COMBAT_TILE;
@@ -2023,19 +2095,29 @@ fn draw_combat(game: &GameState, mx: f32, my: f32) {
     let gx = (sw - grid_w) / 2.0;
     let gy = 60.0;
 
-    // Gitter
-    draw_rectangle(gx, gy, grid_w, grid_h, Color::new(0.08, 0.10, 0.16, 1.0));
+    // Gitter (Rahmen + Felder im Wechsel)
+    draw_rectangle(gx - 3.0, gy - 3.0, grid_w + 6.0, grid_h + 6.0, Color::new(0.05, 0.08, 0.14, 1.0));
+    draw_rectangle_lines(gx - 3.0, gy - 3.0, grid_w + 6.0, grid_h + 6.0, 1.5, PANEL_BORDER);
     for y in 0..GRID_H {
         for x in 0..GRID_W {
             let x_px = gx + x as f32 * COMBAT_TILE;
             let y_px = gy + y as f32 * COMBAT_TILE;
             let color = if (x + y) % 2 == 0 {
-                Color::new(0.10, 0.12, 0.20, 1.0)
+                Color::new(0.09, 0.11, 0.18, 1.0)
             } else {
-                Color::new(0.12, 0.14, 0.22, 1.0)
+                Color::new(0.11, 0.14, 0.21, 1.0)
             };
             draw_rectangle(x_px, y_px, COMBAT_TILE, COMBAT_TILE, color);
         }
+    }
+    // Duenne Gitterlinien
+    for x in 0..=GRID_W {
+        let x_px = gx + x as f32 * COMBAT_TILE;
+        draw_line(x_px, gy, x_px, gy + grid_h, 1.0, Color::new(0.30, 0.42, 0.62, 0.25));
+    }
+    for y in 0..=GRID_H {
+        let y_px = gy + y as f32 * COMBAT_TILE;
+        draw_line(gx, y_px, gx + grid_w, y_px, 1.0, Color::new(0.30, 0.42, 0.62, 0.25));
     }
 
     // Erreichbare Felder
@@ -2095,7 +2177,7 @@ fn draw_combat(game: &GameState, mx: f32, my: f32) {
         }
     }
 
-    // Schiffe
+    // Schiffe (Fraktionsfarbe + weisser Ring + aktueller Actor gold)
     for (i, s) in game.combat.ships.iter().enumerate() {
         if !s.alive() {
             continue;
@@ -2105,10 +2187,12 @@ fn draw_combat(game: &GameState, mx: f32, my: f32) {
         let cx = x_px + COMBAT_TILE / 2.0;
         let cy = y_px + COMBAT_TILE / 2.0;
         let r = COMBAT_TILE * 0.35;
+        draw_circle(cx, cy, r + 2.0, Color::new(0.0, 0.0, 0.0, 0.5));
         draw_circle(cx, cy, r, s.faction.color());
         draw_circle_lines(cx, cy, r, 2.0, WHITE);
         if game.combat.current_ship_idx() == Some(i) {
-            draw_circle_lines(cx, cy, r + 4.0, 3.0, Color::new(1.0, 0.95, 0.4, 1.0));
+            let pulse = (1.0 + 0.06 * get_time().sin()) as f32;
+            draw_circle_lines(cx, cy, (r + 4.0) * pulse, 3.0, GOLD);
         }
         draw_bar(
             x_px + 6.0,
@@ -2144,9 +2228,9 @@ fn draw_combat(game: &GameState, mx: f32, my: f32) {
             continue;
         }
         let is_current = k == game.combat.current_idx;
-        let label = format!("{} {}", if is_current { "►" } else { "" }, s.kind.label());
+        let label = format!("{} {}", if is_current { ">" } else { "" }, s.kind.label());
         let color = if is_current {
-            Color::new(1.0, 0.95, 0.4, 1.0)
+            GOLD
         } else {
             s.faction.color()
         };

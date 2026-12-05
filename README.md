@@ -11,7 +11,7 @@ src/lib.rs    – Spielschleife, Galaxiekarte, Kolonie-Panel, Tech-Baum, Kampf-S
 src/models.rs – Kern-Datenmodelle (Systeme, Planeten, Flotten, Kolonien, Technologie)
 src/galaxy.rs – Galaxie-Generierung + Hyperraum-Verbindungen
 src/rng.rs    – game-eigener SmallRng-Wrapper (ohne getrandom/wasm-bindgen)
-src/ui.rs     – Prozedurale UI-Helfer (Buttons, Panels, Balken)
+src/ui.rs     – MoO2-artiges UI-Theme (Stahlblau + Gold, Bevel-Panels, Knoepfe)
 src/combat.rs – Taktikkampf-Zustand (12x8-Gitter, Initiative, Bewegungs-/Waffen-Regeln)
 web/          – Browser-Deployment (index.html + mq_js_bundle.js + galactic-4x.wasm)
 scripts/      – build-web.sh (Deployment-Build)
@@ -54,6 +54,7 @@ Der Browser-Build nutzt macroquads offizielle Web-Verteilung: der Binary-WASM
 - KI-Zug: Flotten mit Kolonieschiff kolonisieren das naechste neutrale System; andere Flotten greifen das naechste Spielersystem an
 - Sieg-/Niederlage-Bedingung: Sieg wenn der Spieler die gesamte Galaxie (inkl. neutraler Systeme) besitzt, Niederlage wenn alle Spielersysteme verloren
 - Neustart: "Neues Spiel"-Button im Ergebnis-Screen oder Taste `R`
+- UI: MoO2-inspiriertes Theme – Stahlblaue Bevel-Panels, goldene Akzente, erhoehte Knoepfe, pulsierende Auswahlringe (alles prozedural, keine Assets)
 - "Runde beenden"-Button: Einkommen, Kolonie-Wachstum, Bau-Fortschritt, Flotten-Transit, Kampf-Ausloeser, KI-Zug
 
 ## Tests
