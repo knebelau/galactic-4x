@@ -459,20 +459,30 @@ pub struct Colony {
     pub farming: i32,
     pub production: i32,
     pub science: i32,
+    /// Biome + Reichtum des ersten Planeten (Spezialisierungs-Boni).
+    pub biome: Biome,
+    pub wealth: Wealth,
     pub buildings: Vec<BuildingKind>,
     pub queue: Vec<BuildQueueItem>,
 }
 
 impl Colony {
-    pub fn new(system_id: usize, planet_count: usize, owner: Faction) -> Self {
+    pub fn new(system: &StarSystem, owner: Faction) -> Self {
+        let planet_count = system.planets.len();
         let population = 4 + planet_count as i32;
+        let (biome, wealth) = match system.planets.first() {
+            Some(p) => (p.biome, p.wealth),
+            None => (Biome::Terranisch, Wealth::Normal),
+        };
         Colony {
-            system_id,
+            system_id: system.id,
             owner,
             population,
             farming: 1,
             production: (population - 2).max(0),
             science: 1,
+            biome,
+            wealth,
             buildings: Vec::new(),
             queue: Vec::new(),
         }
@@ -496,6 +506,16 @@ impl Colony {
         if self.has_building(BuildingKind::Fabrik) {
             credits = (credits as f64 * 1.5) as i64;
         }
+        // Reichtum des Planeten: +15% / +30% Credits.
+        let wealth_mult = 1.0 + 0.15 * self.wealth.index() as f64;
+        credits = (credits as f64 * wealth_mult) as i64;
+        // Biome-Bonus (Spezialisierung).
+        credits += match self.biome {
+            Biome::Terranisch => 1,
+            Biome::Ozean => 2,
+            Biome::Wueste => 3,
+            Biome::Vulkanisch => 5,
+        };
         if self.has_building(BuildingKind::Handelszentrum) {
             credits += 8;
         }
@@ -506,6 +526,10 @@ impl Colony {
         let mut rp = self.science as i64 * 2;
         if self.has_building(BuildingKind::Forschungslabor) {
             rp += 2;
+        }
+        // Terranische Planeten: +1 RP (Forschungsparadies).
+        if self.biome == Biome::Terranisch {
+            rp += 1;
         }
         rp
     }
@@ -662,9 +686,28 @@ impl TechState {
 mod tests {
     use super::*;
 
+    fn test_system(id: usize, planet_count: usize) -> StarSystem {
+        StarSystem {
+            id,
+            name: format!("S{}", id),
+            nx: 0.0,
+            ny: 0.0,
+            star_color: StarColor::Gelb,
+            planets: (0..planet_count)
+                .map(|i| Planet {
+                    name: format!("P{}", i),
+                    biome: Biome::Terranisch,
+                    size: Size::Mittel,
+                    wealth: Wealth::Normal,
+                })
+                .collect(),
+            owner: None,
+        }
+    }
+
     #[test]
     fn colony_balance_and_income() {
-        let mut colony = Colony::new(0, 2, Faction::Player);
+        let mut colony = Colony::new(&test_system(0, 2), Faction::Player);
         assert!(colony.is_balanced());
         assert_eq!(colony.total_alloc(), colony.population);
         let credits = colony.credits_per_turn(0);
@@ -678,7 +721,7 @@ mod tests {
 
     #[test]
     fn colony_build_queue_limits() {
-        let mut colony = Colony::new(0, 1, Faction::Player);
+        let mut colony = Colony::new(&test_system(0, 1), Faction::Player);
         assert!(colony.add_to_queue(BuildItem::Building(BuildingKind::Fabrik)));
         // doppeltes Gebäude nicht erlaubt
         assert!(!colony.add_to_queue(BuildItem::Building(BuildingKind::Fabrik)));
@@ -691,11 +734,23 @@ mod tests {
 
     #[test]
     fn trade_center_boosts_credits() {
-        let mut colony = Colony::new(0, 2, Faction::Player);
+        let mut colony = Colony::new(&test_system(0, 2), Faction::Player);
         let without = colony.credits_per_turn(0);
         colony.buildings.push(BuildingKind::Handelszentrum);
         let with = colony.credits_per_turn(0);
         assert_eq!(with, without + 8);
+    }
+
+    #[test]
+    fn biome_and_wealth_affect_income() {
+        let terran = Colony::new(&test_system(0, 2), Faction::Player);
+        let mut vulcan = Colony::new(&test_system(1, 2), Faction::Player);
+        vulcan.biome = Biome::Vulkanisch;
+        vulcan.wealth = Wealth::Reich;
+        // Vulkanisch (+5 BC) + Reichtum (+30%) schlaegt Terranisch.
+        assert!(vulcan.credits_per_turn(0) > terran.credits_per_turn(0));
+        // Terranisch forscht besser (+1 RP).
+        assert_eq!(terran.rp_per_turn(), vulcan.rp_per_turn() + 1);
     }
 
     #[test]

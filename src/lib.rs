@@ -211,10 +211,8 @@ impl GameState {
             vec![Ship::new(ShipKind::Zerstoerer), Ship::new(ShipKind::Zerstoerer)],
         );
 
-        let planet_count = galaxy.systems[player_start].planets.len();
-        let colony = Colony::new(player_start, planet_count, Faction::Player);
-        let ai_colony =
-            Colony::new(ai_start, galaxy.systems[ai_start].planets.len(), Faction::Ai);
+        let colony = Colony::new(&galaxy.systems[player_start], Faction::Player);
+        let ai_colony = Colony::new(&galaxy.systems[ai_start], Faction::Ai);
 
         let mut log = Vec::new();
         log.push("Neue Galaxie generiert.".to_string());
@@ -687,10 +685,9 @@ impl GameState {
         self.galaxy.systems[target_id].owner = Some(owner);
         if owner == Faction::Player {
             // Eroberung: gegnerische Kolonie im System zerstoeren, eigene anlegen.
-            let planet_count = self.galaxy.systems[target_id].planets.len();
             self.colonies.retain(|c| c.system_id != target_id);
             self.colonies
-                .push(Colony::new(target_id, planet_count, Faction::Player));
+                .push(Colony::new(&self.galaxy.systems[target_id], Faction::Player));
             self.log.push(format!("System {} erobert!", target_name));
         } else {
             self.colonies.retain(|c| c.system_id != target_id);
@@ -735,8 +732,8 @@ impl GameState {
         // Leere Flotten nach der Kolonisation entfernen.
         self.fleets.retain(|f| f.ship_count() > 0 || f.in_transit());
         self.galaxy.systems[target_id].owner = Some(owner);
-        let planet_count = self.galaxy.systems[target_id].planets.len();
-        self.colonies.push(Colony::new(target_id, planet_count, owner));
+        self.colonies
+            .push(Colony::new(&self.galaxy.systems[target_id], owner));
         self.log.push(format!(
             "Kolonie gegrundet in {} (Kolonieschiff aufgebraucht)",
             target_name
@@ -1450,11 +1447,10 @@ fn finish_combat(game: &mut GameState) {
             if let Some(sys) = game.galaxy.systems.get_mut(system_id) {
                 sys.owner = Some(Faction::Player);
             }
-            let planet_count = game.galaxy.systems[system_id].planets.len();
             // Eroberung: gegnerische Kolonie im System zerstoeren, eigene anlegen.
             game.colonies.retain(|c| c.system_id != system_id);
             game.colonies
-                .push(Colony::new(system_id, planet_count, Faction::Player));
+                .push(Colony::new(&game.galaxy.systems[system_id], Faction::Player));
             game.fleets.retain(|f| f.id != enemy_fleet_id);
             if let Some(fleet) = game.fleets.iter_mut().find(|f| f.id == player_fleet_id) {
                 fleet.ships = surviving_player
