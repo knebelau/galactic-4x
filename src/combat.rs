@@ -18,6 +18,9 @@ pub struct CombatShip {
     pub shields: i32,
     pub max_shields: i32,
     pub initiative: u32,
+    /// Raketen-Vorrat des Schiffes (MoO2: Schiffe tragen begrenzte
+    /// Raketen mit; ist er leer, feuert das Schiff Laser).
+    pub missiles: u32,
     /// Runde, in der das Schiff zerstört wurde (0 = noch lebend).
     /// Wird von der Explosion-Animation in der Anzeige genutzt.
     pub death_round: u32,
@@ -37,6 +40,7 @@ impl CombatShip {
             shields: ship.shields,
             max_shields: ship.max_shields(),
             initiative: kind.initiative(),
+            missiles: 6,
             death_round: 0,
         }
     }
@@ -369,13 +373,27 @@ impl CombatState {
         let attack = self.ships[idx].attack();
         let dmg = (attack as f64 * weapons_mult).round() as i32;
 
+        // Raketen-Vorrat: ist er leer, wird automatisch auf Laser
+        // zurueckgefallen (MoO2-Verhalten).
+        let mut weapon = weapon;
+        if weapon == WeaponKind::Raketen {
+            if self.ships[idx].missiles == 0 {
+                self.push_log(format!(
+                    "{} hat keine Raketen mehr - schiesst Laser",
+                    self.ships[idx].kind.label()
+                ));
+                weapon = WeaponKind::Laser;
+            } else {
+                self.ships[idx].missiles -= 1;
+            }
+        }
+
         // Laser: Schilde absorbieren zuerst. Raketen: durchdringen die
         // Schilde und treffen direkt auf die Huelle (MoO2-Regel). Ein
         // Bomber ignoriert Schilde immer (unabhaengig von der Waffe).
         let attacker_kind = self.ships[idx].kind;
         let bypass_shields = attacker_kind == ShipKind::Bomber;
-        match weapon {
-            WeaponKind::Laser if !bypass_shields => self.apply_damage(target_idx, dmg),
+        match weapon {            WeaponKind::Laser if !bypass_shields => self.apply_damage(target_idx, dmg),
             _ => self.damage_hull(target_idx, dmg),
         }
         let mut total = dmg;
@@ -590,6 +608,31 @@ mod tests {
         // Schilde bleiben unangetastet, Hull sinkt direkt.
         assert_eq!(cs.ships[1].shields, shields_before);
         assert!(cs.ships[1].hull < cs.ships[1].max_hull);
+    }
+
+    #[test]
+    fn empty_missile_stock_falls_back_to_laser() {
+        let mut cs = CombatState::new();
+        cs.ships = vec![
+            CombatShip::new(1, Faction::Player, ShipKind::Zerstoerer, 0, 4),
+            CombatShip::new(2, Faction::Ai, ShipKind::Zerstoerer, 3, 4),
+        ];
+        cs.active = true;
+        cs.turn_order = vec![0];
+        cs.current_idx = 0;
+        cs.round = 1;
+        // Erster Schuss: Rakete wird konsumiert, trifft direkt die Huelle.
+        cs.ships[0].missiles = 1;
+        cs.fire_at(1, 0, WeaponKind::Raketen);
+        assert_eq!(cs.ships[0].missiles, 0);
+        let hull_after_first = cs.ships[1].hull;
+        assert!(hull_after_first < cs.ships[1].max_hull);
+        assert_eq!(cs.ships[1].shields, cs.ships[1].max_shields);
+        // Zweiter Schuss: Vorrat leer -> Rueckfall auf Laser, der von den
+        // Schilden absorbiert wird (Huelle bleibt unveraendert).
+        cs.fire_at(1, 0, WeaponKind::Raketen);
+        assert!(cs.ships[1].shields < cs.ships[1].max_shields);
+        assert_eq!(cs.ships[1].hull, hull_after_first);
     }
 
     #[test]

@@ -433,7 +433,7 @@ impl GameState {
 
     /// Serialisiert den Spielstand: Header + Seed + Befehle.
     fn to_save_string(&self) -> String {
-        let mut out = String::from("G4X6;");
+        let mut out = String::from("G4X7;");
         out.push_str(&self.seed.to_string());
         out.push(';');
         let cmds: Vec<String> = self.history.iter().map(|c| c.encode()).collect();
@@ -1467,8 +1467,10 @@ fn ai_action(game: &mut GameState) {
             .min_by_key(|&t| game.combat.ships[t].hull + game.combat.ships[t].shields)
             .unwrap();
         // Taktik: Beschossene Ziele mit Schildern nimmt die KI mit
-        // Raketen (durchdringen Schilde + AOE), sonst Laser.
-        let weapon = if game.combat.ships[target].shields > 0 {
+        // Raketen (durchdringen Schilde + AOE), sonst Laser. Leerer
+        // Raketen-Vorrat erwuenscht zwangslaeufig Laser.
+        let has_missiles = game.combat.ships[idx].missiles > 0;
+        let weapon = if game.combat.ships[target].shields > 0 && has_missiles {
             WeaponKind::Raketen
         } else {
             WeaponKind::Laser
@@ -2918,9 +2920,28 @@ fn draw_combat(game: &GameState, mx: f32, my: f32) {
 
     // Waffen-Wahl (Spieler)
     if !game.combat.is_over() && game.combat.current_is_player() {
+        let missiles_left = game.combat.current_ship().map(|s| s.missiles).unwrap_or(0);
         for (wx, wy, ww, wh, weapon) in combat_weapon_rects(sw, sh) {
             let selected = game.combat.selected_weapon == weapon;
             let btn = Button::new(wx, wy, ww, wh, weapon.label());
+            draw_button(&btn, (mx, my));
+            if weapon == WeaponKind::Raketen {
+                // Raketen-Vorrat des aktuellen Schiffes anzeigen.
+                let stock_color = if missiles_left == 0 {
+                    Color::new(0.9, 0.4, 0.35, 1.0)
+                } else {
+                    GOLD_DIM
+                };
+                let stock = format!("x{}", missiles_left);
+                let stock_w = text_width(&stock, 12.0);
+                draw_text_shadow(
+                    wx + ww - stock_w - 8.0,
+                    wy + wh / 2.0 - 7.0,
+                    12.0,
+                    &stock,
+                    stock_color,
+                );
+            }
             draw_button(&btn, (mx, my));
             // Auswahl-Rahmen + Indikator
             if selected {
@@ -3140,7 +3161,7 @@ impl SaveCommand {
 /// Daten ungueltig sind.
 fn replay_save(data: &str) -> Option<GameState> {
     let mut parts = data.split(';');
-    if parts.next()? != "G4X6" {
+    if parts.next()? != "G4X7" {
         return None;
     }
     let seed: u64 = parts.next()?.parse().ok()?;
@@ -3930,8 +3951,8 @@ mod tests {
     #[test]
     fn replay_rejects_garbage() {
         assert!(replay_save("nicht einmal ein Spielstand").is_none());
-        assert!(replay_save("G4X6;abc;").is_none());
-        assert!(replay_save("G4X6;123;X").is_none());
+        assert!(replay_save("G4X7;abc;").is_none());
+        assert!(replay_save("G4X7;123;X").is_none());
         // Altformate (G4X1..G4X4) werden bewusst abgelehnt: die Bau-Codes
         // und Kampf-Regeln haben sich geaendert.
         assert!(replay_save("G4X1;123;E").is_none());
