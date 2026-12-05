@@ -719,6 +719,8 @@ impl GameState {
             {
                 trade_center_planned = true;
                 BuildItem::Building(BuildingKind::Handelszentrum)
+            } else if self.ai_credits >= ShipKind::Kreuzer.cost() && ai_ships < 8 {
+                BuildItem::Ship(ShipKind::Kreuzer)
             } else if self.ai_credits >= ShipKind::Zerstoerer.cost() && ai_ships < 8 {
                 BuildItem::Ship(ShipKind::Zerstoerer)
             } else if self.ai_credits >= ShipKind::Scout.cost() && ai_ships < 12 {
@@ -913,13 +915,14 @@ fn colony_panel_layout(game: &GameState) -> Option<ColonyPanelLayout> {
         BuildItem::Ship(ShipKind::Scout),
         BuildItem::Ship(ShipKind::Kolonieschiff),
         BuildItem::Ship(ShipKind::Zerstoerer),
+        BuildItem::Ship(ShipKind::Kreuzer),
         BuildItem::Ship(ShipKind::Schlachtschiff),
     ];
     let mut build_rects = Vec::new();
     for (i, item) in items.into_iter().enumerate() {
-        build_rects.push((cx, build_start_y + i as f32 * 26.0, cw, 23.0, item));
+        build_rects.push((cx, build_start_y + i as f32 * 24.0, cw, 22.0, item));
     }
-    let close = Button::new(cx, build_start_y + 9.0 * 26.0 + 6.0, cw, 30.0, "Schließen");
+    let close = Button::new(cx, build_start_y + 10.0 * 24.0 + 6.0, cw, 30.0, "Schließen");
 
     Some(ColonyPanelLayout {
         cx,
@@ -2202,6 +2205,24 @@ fn draw_ship_sprite(cx: f32, cy: f32, s: f32, kind: ShipKind, color: Color, faci
             // Antriebsgluehen hinten
             draw_circle(mx(-s * 0.85), cy, s * 0.22, Color::new(0.4, 0.8, 1.0, 0.8));
         }
+        ShipKind::Kreuzer => {
+            // Schlanger Rumpf mit zwei Nebengeruesten + kantiger Bug
+            draw_rectangle(cx - s * 1.0, cy - s * 0.22, s * 2.0, s * 0.44, dark);
+            draw_rectangle(cx - s * 1.0, cy - s * 0.62, s * 1.3, s * 0.26, color);
+            draw_rectangle(cx - s * 1.0, cy + s * 0.36, s * 1.3, s * 0.26, color);
+            // Bug
+            let tip = Vec2::new(mx(s * 1.3), cy);
+            let t1 = Vec2::new(mx(s * 0.6), cy - s * 0.3);
+            let t2 = Vec2::new(mx(s * 0.6), cy + s * 0.3);
+            draw_triangle(tip, t1, t2, color);
+            draw_line(tip.x, tip.y, t1.x, t1.y, 1.0, WHITE);
+            draw_line(tip.x, tip.y, t2.x, t2.y, 1.0, WHITE);
+            // Umriss + Brueckenlicht + Antriebe
+            draw_rectangle_lines(cx - s * 1.0, cy - s * 0.62, s * 1.3, s * 0.26, 1.0, WHITE);
+            draw_rectangle_lines(cx - s * 1.0, cy + s * 0.36, s * 1.3, s * 0.26, 1.0, WHITE);
+            draw_circle(cx - s * 0.2, cy, s * 0.12, GOLD);
+            draw_circle(mx(-s * 1.1), cy, s * 0.18, Color::new(0.4, 0.8, 1.0, 0.8));
+        }
         ShipKind::Schlachtschiff => {
             // Langgestreckter Rumpf + Aufbruch + Brueckenlicht
             draw_rectangle(cx - s * 1.1, cy - s * 0.5, s * 2.2, s, dark);
@@ -2510,6 +2531,7 @@ fn ship_kind_code(kind: ShipKind) -> u8 {
         ShipKind::Scout => 0,
         ShipKind::Kolonieschiff => 1,
         ShipKind::Zerstoerer => 2,
+        ShipKind::Kreuzer => 4,
         ShipKind::Schlachtschiff => 3,
     }
 }
@@ -2520,6 +2542,7 @@ fn ship_kind_from_code(code: u8) -> Option<ShipKind> {
         1 => Some(ShipKind::Kolonieschiff),
         2 => Some(ShipKind::Zerstoerer),
         3 => Some(ShipKind::Schlachtschiff),
+        4 => Some(ShipKind::Kreuzer),
         _ => None,
     }
 }
@@ -2532,11 +2555,11 @@ impl SaveCommand {
             SaveCommand::MoveFleet { fleet, target } => format!("M{}:{}", fleet, target),
             SaveCommand::QueueBuild { colony, item } => {
                 let code = match item {
-                    BuildItem::Building(BuildingKind::Fabrik) => 4,
-                    BuildItem::Building(BuildingKind::Forschungslabor) => 5,
-                    BuildItem::Building(BuildingKind::Sensorarray) => 6,
-                    BuildItem::Building(BuildingKind::Bodenbatterie) => 7,
-                    BuildItem::Building(BuildingKind::Handelszentrum) => 8,
+                    BuildItem::Building(BuildingKind::Fabrik) => 5,
+                    BuildItem::Building(BuildingKind::Forschungslabor) => 6,
+                    BuildItem::Building(BuildingKind::Sensorarray) => 7,
+                    BuildItem::Building(BuildingKind::Bodenbatterie) => 8,
+                    BuildItem::Building(BuildingKind::Handelszentrum) => 9,
                     BuildItem::Ship(kind) => ship_kind_code(*kind),
                 };
                 format!("B{}:{}", colony, code)
@@ -2579,11 +2602,11 @@ impl SaveCommand {
             'B' => {
                 let (colony, code) = pair()?;
                 let item = match code {
-                    4 => BuildItem::Building(BuildingKind::Fabrik),
-                    5 => BuildItem::Building(BuildingKind::Forschungslabor),
-                    6 => BuildItem::Building(BuildingKind::Sensorarray),
-                    7 => BuildItem::Building(BuildingKind::Bodenbatterie),
-                    8 => BuildItem::Building(BuildingKind::Handelszentrum),
+                    5 => BuildItem::Building(BuildingKind::Fabrik),
+                    6 => BuildItem::Building(BuildingKind::Forschungslabor),
+                    7 => BuildItem::Building(BuildingKind::Sensorarray),
+                    8 => BuildItem::Building(BuildingKind::Bodenbatterie),
+                    9 => BuildItem::Building(BuildingKind::Handelszentrum),
                     c => BuildItem::Ship(ship_kind_from_code(c as u8)?),
                 };
                 Some(SaveCommand::QueueBuild { colony: colony as usize, item })
@@ -3149,6 +3172,14 @@ mod tests {
             SaveCommand::QueueBuild {
                 colony: 1,
                 item: BuildItem::Building(BuildingKind::Forschungslabor),
+            },
+            SaveCommand::QueueBuild {
+                colony: 2,
+                item: BuildItem::Ship(ShipKind::Kreuzer),
+            },
+            SaveCommand::QueueBuild {
+                colony: 2,
+                item: BuildItem::Building(BuildingKind::Handelszentrum),
             },
             SaveCommand::AdjustColony { colony: 1, field: 2, delta: -1 },
             SaveCommand::Research { tech: TechId::WaffenStufe2 },

@@ -163,6 +163,8 @@ pub enum ShipKind {
     Scout,
     Kolonieschiff,
     Zerstoerer,
+    /// Schneller mittelstarker Kreuzer: gute Bewegung, grosse Reichweite.
+    Kreuzer,
     /// Schweres Kampfschiff: viel Huelle, starke Waffen, langsam im Bau.
     Schlachtschiff,
 }
@@ -173,6 +175,7 @@ impl ShipKind {
             ShipKind::Scout => "Scout",
             ShipKind::Kolonieschiff => "Kolonieschiff",
             ShipKind::Zerstoerer => "Zerstoerer",
+            ShipKind::Kreuzer => "Kreuzer",
             ShipKind::Schlachtschiff => "Schlachtschiff",
         }
     }
@@ -182,6 +185,7 @@ impl ShipKind {
             ShipKind::Scout => 20,
             ShipKind::Kolonieschiff => 40,
             ShipKind::Zerstoerer => 60,
+            ShipKind::Kreuzer => 100,
             ShipKind::Schlachtschiff => 140,
         }
     }
@@ -191,6 +195,7 @@ impl ShipKind {
             ShipKind::Scout => 10,
             ShipKind::Kolonieschiff => 20,
             ShipKind::Zerstoerer => 40,
+            ShipKind::Kreuzer => 30,
             ShipKind::Schlachtschiff => 50,
         }
     }
@@ -200,6 +205,7 @@ impl ShipKind {
             ShipKind::Scout => 5,
             ShipKind::Kolonieschiff => 2,
             ShipKind::Zerstoerer => 12,
+            ShipKind::Kreuzer => 17,
             ShipKind::Schlachtschiff => 22,
         }
     }
@@ -209,6 +215,7 @@ impl ShipKind {
             ShipKind::Scout => 40,
             ShipKind::Kolonieschiff => 80,
             ShipKind::Zerstoerer => 140,
+            ShipKind::Kreuzer => 220,
             ShipKind::Schlachtschiff => 300,
         }
     }
@@ -218,6 +225,7 @@ impl ShipKind {
             ShipKind::Scout => 1,
             ShipKind::Kolonieschiff => 2,
             ShipKind::Zerstoerer => 3,
+            ShipKind::Kreuzer => 3,
             ShipKind::Schlachtschiff => 4,
         }
     }
@@ -227,6 +235,7 @@ impl ShipKind {
             ShipKind::Scout => 10,
             ShipKind::Kolonieschiff => 6,
             ShipKind::Zerstoerer => 8,
+            ShipKind::Kreuzer => 7,
             ShipKind::Schlachtschiff => 6,
         }
     }
@@ -236,6 +245,7 @@ impl ShipKind {
             ShipKind::Scout => 2,
             ShipKind::Kolonieschiff => 1,
             ShipKind::Zerstoerer => 1,
+            ShipKind::Kreuzer => 2,
             ShipKind::Schlachtschiff => 1,
         }
     }
@@ -245,6 +255,7 @@ impl ShipKind {
             ShipKind::Scout => 3,
             ShipKind::Kolonieschiff => 2,
             ShipKind::Zerstoerer => 4,
+            ShipKind::Kreuzer => 4,
             ShipKind::Schlachtschiff => 5,
         }
     }
