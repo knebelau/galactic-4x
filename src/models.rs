@@ -163,6 +163,8 @@ pub enum ShipKind {
     Scout,
     Kolonieschiff,
     Zerstoerer,
+    /// Schweres Kampfschiff: viel Huelle, starke Waffen, langsam im Bau.
+    Schlachtschiff,
 }
 
 impl ShipKind {
@@ -171,6 +173,7 @@ impl ShipKind {
             ShipKind::Scout => "Scout",
             ShipKind::Kolonieschiff => "Kolonieschiff",
             ShipKind::Zerstoerer => "Zerstoerer",
+            ShipKind::Schlachtschiff => "Schlachtschiff",
         }
     }
 
@@ -179,6 +182,7 @@ impl ShipKind {
             ShipKind::Scout => 20,
             ShipKind::Kolonieschiff => 40,
             ShipKind::Zerstoerer => 60,
+            ShipKind::Schlachtschiff => 140,
         }
     }
 
@@ -187,6 +191,7 @@ impl ShipKind {
             ShipKind::Scout => 10,
             ShipKind::Kolonieschiff => 20,
             ShipKind::Zerstoerer => 40,
+            ShipKind::Schlachtschiff => 50,
         }
     }
 
@@ -195,6 +200,7 @@ impl ShipKind {
             ShipKind::Scout => 5,
             ShipKind::Kolonieschiff => 2,
             ShipKind::Zerstoerer => 12,
+            ShipKind::Schlachtschiff => 22,
         }
     }
 
@@ -203,6 +209,7 @@ impl ShipKind {
             ShipKind::Scout => 40,
             ShipKind::Kolonieschiff => 80,
             ShipKind::Zerstoerer => 140,
+            ShipKind::Schlachtschiff => 300,
         }
     }
 
@@ -211,6 +218,7 @@ impl ShipKind {
             ShipKind::Scout => 1,
             ShipKind::Kolonieschiff => 2,
             ShipKind::Zerstoerer => 3,
+            ShipKind::Schlachtschiff => 4,
         }
     }
 
@@ -219,6 +227,7 @@ impl ShipKind {
             ShipKind::Scout => 10,
             ShipKind::Kolonieschiff => 6,
             ShipKind::Zerstoerer => 8,
+            ShipKind::Schlachtschiff => 6,
         }
     }
 
@@ -227,6 +236,7 @@ impl ShipKind {
             ShipKind::Scout => 2,
             ShipKind::Kolonieschiff => 1,
             ShipKind::Zerstoerer => 1,
+            ShipKind::Schlachtschiff => 1,
         }
     }
 
@@ -235,6 +245,7 @@ impl ShipKind {
             ShipKind::Scout => 3,
             ShipKind::Kolonieschiff => 2,
             ShipKind::Zerstoerer => 4,
+            ShipKind::Schlachtschiff => 5,
         }
     }
 }
@@ -593,7 +604,7 @@ impl TechId {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct TechState {
     pub antrieb: u8,
     pub waffen: u8,

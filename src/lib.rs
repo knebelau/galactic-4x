@@ -30,6 +30,9 @@ const COMBAT_TILE: f32 = 56.0;
 const SENSOR_RADIUS_LOCAL: f32 = 0.14;
 /// Erhoehte Sensorreichweite, wenn die ankommende Flotte einen Scout traegt.
 const SENSOR_RADIUS_SCOUT: f32 = 0.32;
+#[cfg(not(target_arch = "wasm32"))]
+/// Dateiname des nativen Spielstands (F5/F9).
+const SAVE_FILE: &str = "savegame.g4x";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Screen {
@@ -46,14 +49,53 @@ enum GameOutcome {
 }
 
 pub async fn run() {
-    // Seed pro Session (variiert das Galaxie-Layout und die Kollisions-Rollen).
-    // miniquad::date::now() liefert Date.now()/1000 auf Web und SystemTime auf Native.
-    let seed = (miniquad::date::now() * 1_000_000.0) as u64;
-    rng::init(seed);
-
     let mut game = GameState::new();
     loop {
         let (mx, my) = mouse_position();
+
+        // Speichern/Laden. Nativ: F5/F9 schreiben bzw. lesen eine Datei.
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if is_key_pressed(KeyCode::F5) {
+                match std::fs::write(SAVE_FILE, game.to_save_string()) {
+                    Ok(()) => {
+                        game.log.push("Spielstand gespeichert (savegame.g4x)".to_string());
+                        game.trim_log();
+                    }
+                    Err(e) => {
+                        game.log.push(format!("Speichern fehlgeschlagen: {}", e));
+                        game.trim_log();
+                    }
+                }
+            }
+            if is_key_pressed(KeyCode::F9) {
+                match std::fs::read_to_string(SAVE_FILE) {
+                    Ok(data) => match replay_save(&data) {
+                        Some(loaded) => game = loaded,
+                        None => {
+                            game.log.push("Spielstand unlesbar".to_string());
+                            game.trim_log();
+                        }
+                    },
+                    Err(_) => {
+                        game.log.push("Kein Spielstand gefunden (savegame.g4x)".to_string());
+                        game.trim_log();
+                    }
+                }
+            }
+        }
+        // Web: glue.js legt einen per STRG+L geladenen Spielstand ab;
+        // STRG+S holt den aktuellen Spielstand aus `save::latest_len`.
+        #[cfg(target_arch = "wasm32")]
+        {
+            if let Some(bytes) = save::take_pending() {
+                let data = String::from_utf8_lossy(&bytes).into_owned();
+                if let Some(loaded) = replay_save(&data) {
+                    game = loaded;
+                }
+            }
+            save::publish(&game.to_save_string());
+        }
 
         if is_mouse_button_pressed(MouseButton::Left) {
             handle_click(&mut game, mx, my);
@@ -73,21 +115,27 @@ pub async fn run() {
             game = GameState::new();
         }
 
-        // KI handelt sofort, solange die aktuelle Schiff-Position KI ist
-        while game.screen == Screen::Combat && !game.combat.is_over() {
-            let is_ai = game
-                .combat
-                .current_ship()
-                .map(|s| s.faction == Faction::Ai)
-                .unwrap_or(false);
-            if !is_ai {
-                break;
-            }
-            ai_action(&mut game);
-        }
+        // KI handelt sofort, solange die aktuelle Schiff-Position KI ist.
+        run_ai_combat(&mut game);
 
         draw(&game, mx, my);
         next_frame().await
+    }
+}
+
+/// Laesst die KI im Taktikkampf so lange handeln, bis der Spieler
+/// am Zug ist (oder der Kampf vorbei ist).
+fn run_ai_combat(game: &mut GameState) {
+    while game.screen == Screen::Combat && !game.combat.is_over() {
+        let is_ai = game
+            .combat
+            .current_ship()
+            .map(|s| s.faction == Faction::Ai)
+            .unwrap_or(false);
+        if !is_ai {
+            break;
+        }
+        ai_action(game);
     }
 }
 
@@ -115,10 +163,24 @@ struct GameState {
     outcome: Option<GameOutcome>,
     /// Bekanntheit der Systeme (Fog of War): Index = System-ID.
     explored: Vec<bool>,
+    /// Seed der Galaxie – Basis des Spielstands (siehe Speichern/Laden).
+    seed: u64,
+    /// Vom Spieler ausgefuehrte Befehle in chronologischer Reihenfolge.
+    history: Vec<SaveCommand>,
 }
 
 impl GameState {
+    /// Neues Spiel mit zufaelligem Seed (aus der Wanduhr).
     fn new() -> Self {
+        let seed = (miniquad::date::now() * 1_000_000.0) as u64;
+        Self::new_with_seed(seed)
+    }
+
+    /// Neues Spiel mit festem Seed. Grundlage von Speichern/Laden: Der
+    /// Spielstand besteht aus Seed + Befehlsverlauf und wird beim Laden
+    /// deterministisch abgespielt (KI und Kampf sind zufallsfrei).
+    fn new_with_seed(seed: u64) -> Self {
+        rng::init(seed);
         let galaxy = Galaxy::generate();
         let player_start = galaxy.player_start();
         let ai_start = galaxy.ai_start();
@@ -189,6 +251,8 @@ impl GameState {
             tech: TechState::default(),
             outcome: None,
             explored,
+            seed,
+            history: Vec::new(),
         }
     }
 
@@ -267,6 +331,54 @@ impl GameState {
 
     fn next_fleet_id(&self) -> u32 {
         self.fleets.iter().map(|f| f.id).max().unwrap_or(0) + 1
+    }
+
+    // ── Befehls-Aufzeichnung (Speichern/Laden) ─────────────────────────
+
+    /// Loggt einen Spieler-Befehl fuer den Spielstand.
+    fn record(&mut self, cmd: SaveCommand) {
+        self.history.push(cmd);
+    }
+
+    fn do_end_turn(&mut self) {
+        self.record(SaveCommand::EndTurn);
+        self.end_turn();
+    }
+
+    fn do_send_fleet(&mut self, fleet_id: u32, target_id: usize) {
+        let drive = self.tech.antrieb;
+        if self.send_fleet(fleet_id, target_id, drive) {
+            self.record(SaveCommand::MoveFleet { fleet: fleet_id, target: target_id });
+        }
+    }
+
+    fn do_purchase_tech(&mut self, id: TechId) {
+        if self.purchase_tech(id) {
+            self.record(SaveCommand::Research { tech: id });
+        }
+    }
+
+    /// Bevölkerungsmischung anpassen (+ im Spielstand mitloggen).
+    fn do_adjust_colony(&mut self, colony_idx: usize, field: usize, delta: i32) {
+        colony_adjust(self, colony_idx, field, delta);
+        self.record(SaveCommand::AdjustColony { colony: colony_idx, field, delta });
+    }
+
+    /// Bau-Reihung: Fgt ein Item ein und loggt den Befehl (falls erfolgreich).
+    fn do_colony_add_build(&mut self, colony_idx: usize, item: BuildItem) {
+        if colony_add_build(self, colony_idx, item.clone()) {
+            self.record(SaveCommand::QueueBuild { colony: colony_idx, item });
+        }
+    }
+
+    /// Serialisiert den Spielstand: Header + Seed + Befehle.
+    fn to_save_string(&self) -> String {
+        let mut out = String::from("G4X1;");
+        out.push_str(&self.seed.to_string());
+        out.push(';');
+        let cmds: Vec<String> = self.history.iter().map(|c| c.encode()).collect();
+        out.push_str(&cmds.join(";"));
+        out
     }
 
     /// Prüft Sieg/Niederlage anhand der System-Verteilung.
@@ -524,8 +636,10 @@ impl GameState {
         ));
     }
 
-    /// KI-Wirtschaft: Fuellt die Bau-Warteschlange der KI-Kolonien, solange
-    /// die KI-Florte unterstaerkt ist. Zerstoerer bevorzugt, sonst Scouts.
+    /// KI-Wirtschaft: Fuellt die Bau-Warteschlange der KI-Kolonien.
+    /// Prioritaet: Kolonieschiff (falls keine Flotte eins hat, damit die
+    /// KI neutrale Systeme kolonisieren kann), dann Schlachtschiff bei
+    /// grosser Flotte, sonst Zerstoerer, sonst Scout.
     fn ai_economy(&mut self) {
         let ai_ships: usize = self
             .fleets
@@ -534,6 +648,11 @@ impl GameState {
             .flat_map(|f| f.ships.iter())
             .filter(|s| s.alive())
             .count();
+        let ai_has_colony_ship = self
+            .fleets
+            .iter()
+            .filter(|f| f.owner == Faction::Ai)
+            .any(|f| f.ships.iter().any(|s| s.alive() && s.kind == ShipKind::Kolonieschiff));
         let ai_colony_indices: Vec<usize> = self
             .colonies
             .iter()
@@ -541,11 +660,21 @@ impl GameState {
             .filter(|(_, c)| c.owner == Faction::Ai)
             .map(|(i, _)| i)
             .collect();
+        // Verhindert, dass mehrere Kolonien gleichzeitig ein Kolonieschiff
+        // in die Warteschlange stellen.
+        let mut colony_ship_planned = ai_has_colony_ship;
         for ci in ai_colony_indices {
             if !self.colonies[ci].queue.is_empty() {
                 continue;
             }
-            let item = if self.ai_credits >= ShipKind::Zerstoerer.cost() && ai_ships < 8 {
+            let item = if !colony_ship_planned
+                && self.ai_credits >= ShipKind::Kolonieschiff.cost()
+            {
+                colony_ship_planned = true;
+                BuildItem::Ship(ShipKind::Kolonieschiff)
+            } else if self.ai_credits >= ShipKind::Schlachtschiff.cost() && ai_ships >= 6 {
+                BuildItem::Ship(ShipKind::Schlachtschiff)
+            } else if self.ai_credits >= ShipKind::Zerstoerer.cost() && ai_ships < 8 {
                 BuildItem::Ship(ShipKind::Zerstoerer)
             } else if self.ai_credits >= ShipKind::Scout.cost() && ai_ships < 12 {
                 BuildItem::Ship(ShipKind::Scout)
@@ -567,33 +696,52 @@ impl GameState {
             .map(|f| f.id)
             .collect();
         for fid in ai_fleets {
-            let origin = self
+            let Some(origin) = self
                 .fleets
                 .iter()
                 .find(|f| f.id == fid)
-                .map(|f| f.system_id.unwrap_or(f.origin_id));
-            let Some(origin) = origin else { continue };
-            let player_systems: Vec<usize> = self
-                .galaxy
-                .systems
+                .map(|f| f.system_id.unwrap_or(f.origin_id))
+            else {
+                continue;
+            };
+            let has_colony_ship = self
+                .fleets
                 .iter()
-                .filter(|s| s.owner == Some(Faction::Player))
-                .map(|s| s.id)
-                .collect();
-            if player_systems.is_empty() {
+                .find(|f| f.id == fid)
+                .map(|f| {
+                    f.ships
+                        .iter()
+                        .any(|s| s.alive() && s.kind == ShipKind::Kolonieschiff)
+                })
+                .unwrap_or(false);
+            // Flotten mit Kolonieschiff kolonisieren das naechste neutrale
+            // System; andere Flotten greifen die naechsten Spielersysteme an.
+            let candidates: Vec<usize> = if has_colony_ship {
+                self.galaxy
+                    .systems
+                    .iter()
+                    .filter(|s| s.owner.is_none())
+                    .map(|s| s.id)
+                    .collect()
+            } else {
+                self.galaxy
+                    .systems
+                    .iter()
+                    .filter(|s| s.owner == Some(Faction::Player))
+                    .map(|s| s.id)
+                    .collect()
+            };
+            if candidates.is_empty() {
                 continue;
             }
-            let nearest = player_systems.iter().copied().min_by(|&a, &b| {
+            let nearest = candidates.iter().copied().min_by(|&a, &b| {
                 self.galaxy
                     .distance(origin, a)
                     .partial_cmp(&self.galaxy.distance(origin, b))
                     .unwrap_or(std::cmp::Ordering::Equal)
             });
             if let Some(target) = nearest {
-                let dist = self.galaxy.distance(origin, target);
-                if dist > 0.25 {
-                    self.send_fleet(fid, target, 0);
-                }
+                self.send_fleet(fid, target, 0);
             }
         }
     }
@@ -608,19 +756,19 @@ impl GameState {
         base_turns.saturating_sub(drive_level as u32).max(1).min(3)
     }
 
-    fn send_fleet(&mut self, fleet_id: u32, target_id: usize, drive_level: u8) {
+    fn send_fleet(&mut self, fleet_id: u32, target_id: usize, drive_level: u8) -> bool {
         let (origin, in_transit) = {
             let Some(fleet) = self.fleets.iter().find(|f| f.id == fleet_id) else {
-                return;
+                return false;
             };
             (fleet.system_id.unwrap_or(fleet.origin_id), fleet.in_transit())
         };
         if in_transit {
             self.log.push("Flotte bereits unterwegs".to_string());
-            return;
+            return false;
         }
         if origin == target_id {
-            return;
+            return false;
         }
         let turns = self.transit_turns(fleet_id, target_id, drive_level);
         if let Some(fleet) = self.fleets.iter_mut().find(|f| f.id == fleet_id) {
@@ -635,28 +783,30 @@ impl GameState {
             "Flotte #{} fährt nach {} ({} Runden)",
             fleet_id, target_name, turns
         ));
+        true
     }
 
-    fn purchase_tech(&mut self, id: TechId) {
+    fn purchase_tech(&mut self, id: TechId) -> bool {
         let category = id.category();
         let level = id.level();
         let current = self.tech.level(category);
         if current >= level {
             self.log.push("Bereits erforscht".to_string());
-            return;
+            return false;
         }
         if current < level - 1 {
             self.log.push("Vorausbedingung nicht erfüllt".to_string());
-            return;
+            return false;
         }
         let cost = id.cost();
         if self.rp < cost {
             self.log.push("Nicht genügend RP".to_string());
-            return;
+            return false;
         }
         self.rp -= cost;
         self.tech.set_level(category, current + 1);
         self.log.push(format!("Technologie erforscht: {}", id.name()));
+        true
     }
 }
 
@@ -715,12 +865,13 @@ fn colony_panel_layout(game: &GameState) -> Option<ColonyPanelLayout> {
         BuildItem::Ship(ShipKind::Scout),
         BuildItem::Ship(ShipKind::Kolonieschiff),
         BuildItem::Ship(ShipKind::Zerstoerer),
+        BuildItem::Ship(ShipKind::Schlachtschiff),
     ];
     let mut build_rects = Vec::new();
     for (i, item) in items.into_iter().enumerate() {
         build_rects.push((cx, build_start_y + i as f32 * 30.0, cw, 26.0, item));
     }
-    let close = Button::new(cx, build_start_y + 5.0 * 30.0 + 8.0, cw, 30.0, "Schließen");
+    let close = Button::new(cx, build_start_y + 6.0 * 30.0 + 8.0, cw, 30.0, "Schließen");
 
     Some(ColonyPanelLayout {
         cx,
@@ -806,7 +957,7 @@ fn handle_click(game: &mut GameState, mx: f32, my: f32) {
     let (_, my_, mw, mh) = game.map_rect();
     let end_btn = Button::new(mw - 190.0, my_ + mh - 54.0, 170.0, 40.0, "Runde beenden");
     if end_btn.contains(mx, my) {
-        game.end_turn();
+        game.do_end_turn();
         return;
     }
 
@@ -831,8 +982,7 @@ fn handle_click(game: &mut GameState, mx: f32, my: f32) {
     // System anklicken
     if let Some(sys_id) = system_at(game, mx, my) {
         if let Some(fid) = game.selected_fleet {
-            let drive = game.tech.antrieb;
-            game.send_fleet(fid, sys_id, drive);
+            game.do_send_fleet(fid, sys_id);
             game.selected_fleet = None;
             game.colony_open = false;
             return;
@@ -848,13 +998,11 @@ fn handle_click(game: &mut GameState, mx: f32, my: f32) {
     game.colony_open = false;
 }
 
-fn colony_adjust(game: &mut GameState, field: usize, delta: i32) {
-    let Some(sys_id) = game.selected_system else { return };
-    let Some(idx) = game.colonies.iter().position(|c| c.system_id == sys_id) else {
+fn colony_adjust(game: &mut GameState, colony_idx: usize, field: usize, delta: i32) {
+    let Some(colony) = game.colonies.get_mut(colony_idx) else {
         return;
     };
     {
-        let colony = &mut game.colonies[idx];
         match field {
             0 => colony.farming += delta,
             1 => colony.production += delta,
@@ -888,22 +1036,29 @@ fn colony_adjust(game: &mut GameState, field: usize, delta: i32) {
     }
 }
 
-fn colony_add_build(game: &mut GameState, item: BuildItem) {
-    let Some(sys_id) = game.selected_system else { return };
-    let Some(idx) = game.colonies.iter().position(|c| c.system_id == sys_id) else {
-        return;
-    };
-    let colony = &mut game.colonies[idx];
-    if colony.add_to_queue(item.clone()) {
+/// Reiht ein Bau-Item ein. Gibt true zurück, wenn es in die
+/// Warteschlange passt.
+fn colony_add_build(game: &mut GameState, colony_idx: usize, item: BuildItem) -> bool {
+    let added = game
+        .colonies
+        .get_mut(colony_idx)
+        .map(|c| c.add_to_queue(item.clone()))
+        .unwrap_or(false);
+    if added {
         game.log.push(format!("{} in Warteschlange", item.label()));
     } else {
         game.log.push("Warteschlange voll oder bereits erbaut".to_string());
     }
     game.trim_log();
+    added
 }
 
 fn colony_panel_click(game: &mut GameState, mx: f32, my: f32) {
     let Some(layout) = colony_panel_layout(game) else { return };
+    let Some(sys_id) = game.selected_system else { return };
+    let Some(colony_idx) = game.colonies.iter().position(|c| c.system_id == sys_id) else {
+        return;
+    };
 
     // Schließen
     if layout.close.contains(mx, my) {
@@ -915,12 +1070,12 @@ fn colony_panel_click(game: &mut GameState, mx: f32, my: f32) {
     for field in 0..3 {
         let (mx_, my_) = layout.minus[field];
         if (mx - mx_).powi(2) + (my - my_).powi(2) <= 100.0 {
-            colony_adjust(game, field, -1);
+            game.do_adjust_colony(colony_idx, field, -1);
             return;
         }
         let (px_, py_) = layout.plus[field];
         if (mx - px_).powi(2) + (my - py_).powi(2) <= 100.0 {
-            colony_adjust(game, field, 1);
+            game.do_adjust_colony(colony_idx, field, 1);
             return;
         }
     }
@@ -928,7 +1083,7 @@ fn colony_panel_click(game: &mut GameState, mx: f32, my: f32) {
     // Bau-Buttons
     for (bx, by, bw, bh, item) in &layout.build_rects {
         if mx >= *bx && mx <= *bx + *bw && my >= *by && my <= *by + *bh {
-            colony_add_build(game, item.clone());
+            game.do_colony_add_build(colony_idx, item.clone());
             return;
         }
     }
@@ -980,7 +1135,7 @@ fn tech_tree_click(game: &mut GameState, mx: f32, my: f32) {
     }
     for (tech_id, bx, by, bw, bh) in tech_tree_rects(sw) {
         if mx >= bx && mx <= bx + bw && my >= by && my <= by + bh {
-            game.purchase_tech(tech_id);
+            game.do_purchase_tech(tech_id);
             return;
         }
     }
@@ -1005,6 +1160,7 @@ fn combat_click(game: &mut GameState, mx: f32, my: f32) {
     if game.combat.is_over() {
         let btn = Button::new(sw / 2.0 - 110.0, sh / 2.0 + 20.0, 220.0, 44.0, "Zurück zur Galaxie");
         if btn.contains(mx, my) {
+            game.record(SaveCommand::CombatFinish);
             finish_combat(game);
         }
         return;
@@ -1015,6 +1171,7 @@ fn combat_click(game: &mut GameState, mx: f32, my: f32) {
         for (wx, wy, ww, wh, weapon) in combat_weapon_rects(sw, sh) {
             if mx >= wx && mx < wx + ww && my >= wy && my < wy + wh {
                 game.combat.selected_weapon = weapon;
+                game.record(SaveCommand::CombatWeapon { weapon });
                 return;
             }
         }
@@ -1044,11 +1201,13 @@ fn combat_click(game: &mut GameState, mx: f32, my: f32) {
                     let weapon = game.combat.selected_weapon;
                     game.combat.fire_at(ti, game.tech.waffen, weapon);
                     game.combat.end_turn();
+                    game.record(SaveCommand::CombatFire { target: ti });
                     return;
                 }
             }
             if game.combat.move_current(tx, ty) {
                 game.combat.end_turn();
+                game.record(SaveCommand::CombatMove { x: tx, y: ty });
                 return;
             }
         }
@@ -1385,6 +1544,24 @@ fn draw_galaxy(game: &GameState, mx: f32, my: f32) {
     // Runde beenden
     let end_btn = Button::new(mw - 190.0, my_ + mh - 54.0, 170.0, 40.0, "Runde beenden");
     draw_button(&end_btn, (mx, my));
+
+    // Hinweis Speichern/Laden
+    #[cfg(not(target_arch = "wasm32"))]
+    draw_text(
+        "Speichern/Laden: F5 / F9",
+        14.0,
+        my_ + mh - 12.0,
+        11.0,
+        Color::new(0.55, 0.65, 0.80, 1.0),
+    );
+    #[cfg(target_arch = "wasm32")]
+    draw_text(
+        "Speichern/Laden: STRG+S / STRG+L",
+        14.0,
+        my_ + mh - 12.0,
+        11.0,
+        Color::new(0.55, 0.65, 0.80, 1.0),
+    );
 
     // Rechtspanel
     if game.colony_open && game.selected_system.is_some() {
@@ -2049,6 +2226,242 @@ fn draw_combat(game: &GameState, mx: f32, my: f32) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Speichern/Laden: deterministischer Replay (Seed + Befehlsverlauf)
+// ---------------------------------------------------------------------------
+
+/// Ein vom Spieler ausgefuehrter Befehl. Der Spielstand besteht aus dem
+/// Galaxie-Seed plus dieser Befehlsliste; beim Laden werden die Befehle
+/// deterministisch abgespielt (Galaxie, KI und Kampf sind zufallsfrei).
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum SaveCommand {
+    EndTurn,
+    MoveFleet { fleet: u32, target: usize },
+    QueueBuild { colony: usize, item: BuildItem },
+    AdjustColony { colony: usize, field: usize, delta: i32 },
+    Research { tech: TechId },
+    CombatWeapon { weapon: WeaponKind },
+    CombatFire { target: usize },
+    CombatMove { x: u32, y: u32 },
+    CombatFinish,
+}
+
+fn ship_kind_code(kind: ShipKind) -> u8 {
+    match kind {
+        ShipKind::Scout => 0,
+        ShipKind::Kolonieschiff => 1,
+        ShipKind::Zerstoerer => 2,
+        ShipKind::Schlachtschiff => 3,
+    }
+}
+
+fn ship_kind_from_code(code: u8) -> Option<ShipKind> {
+    match code {
+        0 => Some(ShipKind::Scout),
+        1 => Some(ShipKind::Kolonieschiff),
+        2 => Some(ShipKind::Zerstoerer),
+        3 => Some(ShipKind::Schlachtschiff),
+        _ => None,
+    }
+}
+
+impl SaveCommand {
+    /// Kompakte Text-Kodierung (ASCII, mit ';' als Trenner).
+    fn encode(&self) -> String {
+        match self {
+            SaveCommand::EndTurn => "E".to_string(),
+            SaveCommand::MoveFleet { fleet, target } => format!("M{}:{}", fleet, target),
+            SaveCommand::QueueBuild { colony, item } => {
+                let code = match item {
+                    BuildItem::Building(BuildingKind::Fabrik) => 4,
+                    BuildItem::Building(BuildingKind::Forschungslabor) => 5,
+                    BuildItem::Ship(kind) => ship_kind_code(*kind),
+                };
+                format!("B{}:{}", colony, code)
+            }
+            SaveCommand::AdjustColony { colony, field, delta } => {
+                format!("A{}:{}:{}", colony, field, delta)
+            }
+            SaveCommand::Research { tech } => {
+                let idx = TechId::all().iter().position(|t| t == tech).unwrap_or(0);
+                format!("T{}", idx)
+            }
+            SaveCommand::CombatWeapon { weapon } => {
+                let w = match weapon {
+                    WeaponKind::Laser => 0,
+                    WeaponKind::Raketen => 1,
+                };
+                format!("W{}", w)
+            }
+            SaveCommand::CombatFire { target } => format!("F{}", target),
+            SaveCommand::CombatMove { x, y } => format!("V{}:{}", x, y),
+            SaveCommand::CombatFinish => "Z".to_string(),
+        }
+    }
+
+    /// Dekodiert eine kodierte Zeile; None bei ungueltiger Eingabe.
+    fn decode(s: &str) -> Option<Self> {
+        let mut chars = s.chars();
+        let tag = chars.next()?;
+        let rest = &s[tag.len_utf8()..];
+        let pair = || -> Option<(u32, u32)> {
+            let (a, b) = rest.split_once(':')?;
+            Some((a.parse().ok()?, b.parse().ok()?))
+        };
+        match tag {
+            'E' => Some(SaveCommand::EndTurn),
+            'M' => {
+                let (fleet, target) = pair()?;
+                Some(SaveCommand::MoveFleet { fleet, target: target as usize })
+            }
+            'B' => {
+                let (colony, code) = pair()?;
+                let item = match code {
+                    4 => BuildItem::Building(BuildingKind::Fabrik),
+                    5 => BuildItem::Building(BuildingKind::Forschungslabor),
+                    c => BuildItem::Ship(ship_kind_from_code(c as u8)?),
+                };
+                Some(SaveCommand::QueueBuild { colony: colony as usize, item })
+            }
+            'A' => {
+                // Kodierung: "A<kolonie>:<feld>:<delta>" (delta mit Vorzeichen)
+                let mut it = rest.split(':');
+                let colony: usize = it.next()?.parse().ok()?;
+                let field: usize = it.next()?.parse().ok()?;
+                let delta: i32 = it.next()?.parse().ok()?;
+                Some(SaveCommand::AdjustColony { colony, field, delta })
+            }
+            'T' => {
+                let idx: usize = rest.parse().ok()?;
+                let tech = TechId::all().into_iter().nth(idx)?;
+                Some(SaveCommand::Research { tech })
+            }
+            'W' => {
+                let w: u8 = rest.parse().ok()?;
+                let weapon = match w {
+                    0 => WeaponKind::Laser,
+                    1 => WeaponKind::Raketen,
+                    _ => return None,
+                };
+                Some(SaveCommand::CombatWeapon { weapon })
+            }
+            'F' => {
+                let target: usize = rest.parse().ok()?;
+                Some(SaveCommand::CombatFire { target })
+            }
+            'V' => {
+                let (x, y) = pair()?;
+                Some(SaveCommand::CombatMove { x, y })
+            }
+            'Z' => Some(SaveCommand::CombatFinish),
+            _ => None,
+        }
+    }
+}
+
+/// Spielt einen gespeicherten Spielstand ab. Gibt None zurück, wenn die
+/// Daten ungueltig sind.
+fn replay_save(data: &str) -> Option<GameState> {
+    let mut parts = data.split(';');
+    if parts.next()? != "G4X1" {
+        return None;
+    }
+    let seed: u64 = parts.next()?.parse().ok()?;
+    let mut game = GameState::new_with_seed(seed);
+    for part in parts {
+        if part.is_empty() {
+            continue;
+        }
+        let cmd = SaveCommand::decode(part)?;
+        // Beim Replay zaehlt der Befehl ebenfalls zur Historie, damit
+        // der abgespielte Spielstand erneut gespeichert werden kann.
+        game.record(cmd.clone());
+        apply_save_command(&mut game, cmd);
+    }
+    Some(game)
+}
+
+/// Wendet einen Befehl auf den (wiederhergestellten) Spielstand an.
+fn apply_save_command(game: &mut GameState, cmd: SaveCommand) {
+    match cmd {
+        SaveCommand::EndTurn => game.end_turn(),
+        SaveCommand::MoveFleet { fleet, target } => {
+            let drive = game.tech.antrieb;
+            game.send_fleet(fleet, target, drive);
+        }
+        SaveCommand::QueueBuild { colony, item } => {
+            colony_add_build(game, colony, item);
+        }
+        SaveCommand::AdjustColony { colony, field, delta } => {
+            colony_adjust(game, colony, field, delta);
+        }
+        SaveCommand::Research { tech } => {
+            game.purchase_tech(tech);
+        }
+        SaveCommand::CombatWeapon { weapon } => game.combat.selected_weapon = weapon,
+        SaveCommand::CombatFire { target } => {
+            let weapon = game.combat.selected_weapon;
+            game.combat.fire_at(target, game.tech.waffen, weapon);
+            game.combat.end_turn();
+        }
+        SaveCommand::CombatMove { x, y } => {
+            if game.combat.move_current(x, y) {
+                game.combat.end_turn();
+            }
+        }
+        SaveCommand::CombatFinish => finish_combat(game),
+    }
+    // KI-Aktionen im Kampf laufen automatisch (wie im Hauptloop).
+    run_ai_combat(game);
+}
+
+/// Bruecke fuer das Web-Target: `glue.js` (STRG+S/STRG+L) holt hier den
+/// aktuellen Spielstand ab bzw. legt einen geladenen ab (localStorage).
+pub mod save {
+    use std::sync::{Mutex, OnceLock};
+
+    struct Store {
+        data: Vec<u8>,
+        pending: Option<Vec<u8>>,
+    }
+
+    static STORE: OnceLock<Mutex<Store>> = OnceLock::new();
+
+    fn store() -> &'static Mutex<Store> {
+        STORE.get_or_init(|| Mutex::new(Store { data: Vec::new(), pending: None }))
+    }
+
+    /// Veroeffentlicht den aktuellen Spielstand (pro Frame aufgerufen).
+    pub fn publish(data: &str) {
+        store().lock().unwrap().data = data.as_bytes().to_vec();
+    }
+
+    /// Laenge des aktuell veroeffentlichten Spielstands in Bytes.
+    pub fn latest_len() -> usize {
+        store().lock().unwrap().data.len()
+    }
+
+    /// Kopiert den aktuellen Spielstand in einen vom JS bereitgestellten Puffer.
+    pub fn copy_latest(ptr: *mut u8, len: usize) {
+        let store = store().lock().unwrap();
+        let n = len.min(store.data.len());
+        // SAFETY: ptr/len stellt glue.js bereit und passt zu latest_len().
+        unsafe { std::ptr::copy_nonoverlapping(store.data.as_ptr(), ptr, n) };
+    }
+
+    /// Markiert einen von JS gelieferten Spielstand als "naechster Frame laden".
+    pub fn set_pending(ptr: *const u8, len: usize) {
+        // SAFETY: ptr/len stellt glue.js bereit (TextEncoder-Puffer).
+        let bytes = unsafe { std::slice::from_raw_parts(ptr, len) }.to_vec();
+        store().lock().unwrap().pending = Some(bytes);
+    }
+
+    /// Holt (und entfernt) einen ausstehenden Spielstand.
+    pub fn take_pending() -> Option<Vec<u8>> {
+        store().lock().unwrap().pending.take()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2275,16 +2688,66 @@ mod tests {
     }
 
     #[test]
-    fn ai_economy_queues_ships() {
+    fn ai_economy_queues_colony_ship_when_missing() {
         let mut game = GameState::new();
-        // KI startet mit eigener Kolonie.
+        // KI startet mit eigener Kolonie, hat aber kein Kolonieschiff:
+        // Expansion geht vor Ruestung.
         assert!(game.colonies.iter().any(|c| c.owner == Faction::Ai));
         game.ai_credits = 150;
         game.ai_economy();
         let colony = game.colonies.iter().find(|c| c.owner == Faction::Ai).unwrap();
         assert_eq!(colony.queue.len(), 1);
-        // Zerstoerer werden bevorzugt.
-        assert_eq!(colony.queue[0].item.cost(), ShipKind::Zerstoerer.cost());
+        assert_eq!(colony.queue[0].item, BuildItem::Ship(ShipKind::Kolonieschiff));
+    }
+
+    #[test]
+    fn ai_economy_prefers_destroyer_with_colony_ship() {
+        let mut game = GameState::new();
+        // Kolonieschiff vorhanden -> naechster Schritt ist der Zerstoerer.
+        game.fleets[1].ships.push(Ship::new(ShipKind::Kolonieschiff));
+        game.ai_credits = 150;
+        game.ai_economy();
+        let colony = game.colonies.iter().find(|c| c.owner == Faction::Ai).unwrap();
+        assert_eq!(colony.queue[0].item, BuildItem::Ship(ShipKind::Zerstoerer));
+    }
+
+    #[test]
+    fn ai_builds_battleship_when_fleet_is_large() {
+        let mut game = GameState::new();
+        // Kolonieschiff + 6 Zerstoerer, reich an Credits -> Schlachtschiff.
+        game.fleets[1].ships = vec![Ship::new(ShipKind::Kolonieschiff)];
+        for _ in 0..6 {
+            game.fleets[1].ships.push(Ship::new(ShipKind::Zerstoerer));
+        }
+        game.ai_credits = 400;
+        game.ai_economy();
+        let colony = game.colonies.iter().find(|c| c.owner == Faction::Ai).unwrap();
+        assert_eq!(colony.queue[0].item, BuildItem::Ship(ShipKind::Schlachtschiff));
+    }
+
+    #[test]
+    fn ai_sends_colony_ship_to_neutral_system() {
+        let mut game = GameState::new();
+        // KI-Flotte besteht nur aus einem Kolonieschiff.
+        game.fleets[1].ships = vec![Ship::new(ShipKind::Kolonieschiff)];
+        let ai_start = game.galaxy.ai_start();
+        let nearest_neutral = game
+            .galaxy
+            .systems
+            .iter()
+            .filter(|s| s.owner.is_none())
+            .map(|s| s.id)
+            .min_by(|&a, &b| {
+                game.galaxy
+                    .distance(ai_start, a)
+                    .partial_cmp(&game.galaxy.distance(ai_start, b))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .expect("neutrale Systeme vorhanden");
+        game.ai_turn();
+        let ai_fleet = game.fleets.iter().find(|f| f.owner == Faction::Ai).unwrap();
+        assert_eq!(ai_fleet.target_id, Some(nearest_neutral));
+        assert!(ai_fleet.in_transit());
     }
 
     #[test]
@@ -2391,5 +2854,82 @@ mod tests {
         assert_eq!(game.turn, turn_before + 1);
         assert!(game.credits > credits_before);
         assert!(game.rp >= rp_before);
+    }
+
+    #[test]
+    fn save_command_encode_decode_roundtrip() {
+        let cmds = vec![
+            SaveCommand::EndTurn,
+            SaveCommand::MoveFleet { fleet: 3, target: 11 },
+            SaveCommand::QueueBuild {
+                colony: 0,
+                item: BuildItem::Ship(ShipKind::Schlachtschiff),
+            },
+            SaveCommand::QueueBuild {
+                colony: 1,
+                item: BuildItem::Building(BuildingKind::Forschungslabor),
+            },
+            SaveCommand::AdjustColony { colony: 1, field: 2, delta: -1 },
+            SaveCommand::Research { tech: TechId::WaffenStufe2 },
+            SaveCommand::CombatWeapon { weapon: WeaponKind::Raketen },
+            SaveCommand::CombatFire { target: 4 },
+            SaveCommand::CombatMove { x: 2, y: 5 },
+            SaveCommand::CombatFinish,
+        ];
+        for cmd in &cmds {
+            assert_eq!(&SaveCommand::decode(&cmd.encode()).unwrap(), cmd);
+        }
+        assert!(SaveCommand::decode("X").is_none());
+        assert!(SaveCommand::decode("M1").is_none());
+    }
+
+    #[test]
+    fn save_replay_roundtrip_is_identical() {
+        let mut game = GameState::new();
+        let player_start = game.galaxy.player_start();
+        let neighbor = game
+            .galaxy
+            .connections
+            .iter()
+            .find(|(a, _)| *a == player_start)
+            .map(|(_, b)| *b)
+            .or_else(|| {
+                game.galaxy
+                    .connections
+                    .iter()
+                    .find(|(_, b)| *b == player_start)
+                    .map(|(a, _)| *a)
+            })
+            .expect("Galaxie hat Verbindungen");
+
+        // Ein paar Befehle ueber die aufzeichnenden Pfade ausfuehren.
+        game.do_send_fleet(1, neighbor);
+        game.do_colony_add_build(0, BuildItem::Ship(ShipKind::Scout));
+        game.do_purchase_tech(TechId::IndustrieStufe1);
+        game.do_end_turn();
+        for _ in 0..3 {
+            game.do_end_turn();
+        }
+
+        let data = game.to_save_string();
+        let replayed = replay_save(&data).expect("Replay muss klappen");
+
+        // Spielstand-String und spielrelevanter Zustand muessen identisch sein.
+        assert_eq!(replayed.to_save_string(), data);
+        assert_eq!(replayed.turn, game.turn);
+        assert_eq!(replayed.credits, game.credits);
+        assert_eq!(replayed.rp, game.rp);
+        assert_eq!(replayed.tech, game.tech);
+        assert_eq!(replayed.explored, game.explored);
+        assert_eq!(replayed.colonies.len(), game.colonies.len());
+        assert_eq!(replayed.fleets.len(), game.fleets.len());
+        assert_eq!(replayed.log, game.log);
+    }
+
+    #[test]
+    fn replay_rejects_garbage() {
+        assert!(replay_save("nicht einmal ein Spielstand").is_none());
+        assert!(replay_save("G4X1;abc;").is_none());
+        assert!(replay_save("G4X2;123;E").is_none());
     }
 }

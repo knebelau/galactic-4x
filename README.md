@@ -51,7 +51,7 @@ Der Browser-Build nutzt macroquads offizielle Web-Verteilung: der Binary-WASM
 - Fog of War: Unbekannte Systeme erscheinen als „?“; Startsystem + direkte Nachbarn sind anfangs bekannt. Ankünfte beleuchten das Zielsystem – Scouts mit erhoehter Sensorreichweite (0.32) statt lokal (0.14). Feindflotten werden nur an bekannten Standorten gezeichnet
 - Kolonisation: Ein Kolonieschiff in einem neutralen System lassen -> neue Kolonie (Schiff wird verbraucht); ohne Kolonieschiff bleibt das System frei
 - Taktikkampf: 12x8-Gitter, Initiative-Reihenfolge, Bewegung + Feuer pro Zug (Laser: Schilde absorbieren zuerst; Raketen: AOE + durchdringen Schilde), Sieg -> System erobern + Kolonie anlegen
-- KI-Zug: bewegt Flotten Richtung naechstes Spielersystem
+- KI-Zug: Flotten mit Kolonieschiff kolonisieren das naechste neutrale System; andere Flotten greifen das naechste Spielersystem an
 - Sieg-/Niederlage-Bedingung: Sieg wenn der Spieler die gesamte Galaxie (inkl. neutraler Systeme) besitzt, Niederlage wenn alle Spielersysteme verloren
 - Neustart: "Neues Spiel"-Button im Ergebnis-Screen oder Taste `R`
 - "Runde beenden"-Button: Einkommen, Kolonie-Wachstum, Bau-Fortschritt, Flotten-Transit, Kampf-Ausloeser, KI-Zug
