@@ -3572,6 +3572,37 @@ mod tests {
     }
 
     #[test]
+    fn long_game_without_panic() {
+        // Grober Langstrecken-Spiltest: viele Runden durchspielen, dabei
+        // zufaellige Kommandos (Bauten, Research) mischen - alles muss
+        // deterministisch und ohne Panic laufen.
+        let mut game = GameState::new();
+        for turn in 0..80 {
+            game.record(SaveCommand::EndTurn);
+            game.end_turn();
+            if turn % 5 == 0 {
+                let idx = (turn / 5) % game.colonies.len().max(1);
+                if game.colonies.get(idx).is_some() {
+                    game.record(SaveCommand::QueueBuild {
+                        colony: idx,
+                        item: BuildItem::Ship(ShipKind::Zerstoerer),
+                    });
+                    apply_save_command(
+                        &mut game,
+                        SaveCommand::QueueBuild {
+                            colony: idx,
+                            item: BuildItem::Ship(ShipKind::Zerstoerer),
+                        },
+                    );
+                }
+            }
+        }
+        // Der Spielverlauf muss reproduzierbar sein.
+        let replayed = replay_save(&game.to_save_string()).expect("replay ok");
+        assert_eq!(replayed.turn, game.turn);
+    }
+
+    #[test]
     fn auto_resolve_combat_runs_to_end() {
         let mut game = GameState::new();
         let ai_start = game.galaxy.ai_start();
