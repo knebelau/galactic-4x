@@ -472,6 +472,9 @@ impl GameState {
         // 2. Kolonien verarbeiten (Wachstum + Bau-Warteschlange)
         self.process_colonies();
 
+        // 2b. Schiffe reparieren, wenn sie an eigenen Systemen docken.
+        self.repair_docked_fleets();
+
         // 3. Flotten bewegen
         let mut arrivals: Vec<(u32, Faction, usize)> = Vec::new();
         for fleet in &mut self.fleets {
@@ -511,6 +514,23 @@ impl GameState {
         self.turn += 1;
         self.check_outcome();
         self.trim_log();
+    }
+
+    /// MoO2-Treue: Schiffe reparieren, waehrend sie an eigenen Systemen
+    /// docken (+10 Huelle pro Schiff und Runde, bis zur maximalen Huelle).
+    fn repair_docked_fleets(&mut self) {
+        for fleet in &mut self.fleets {
+            let Some(sid) = fleet.system_id else { continue };
+            let own = self.galaxy.systems.get(sid).and_then(|s| s.owner) == Some(fleet.owner);
+            if !own {
+                continue;
+            }
+            for ship in fleet.ships.iter_mut() {
+                if ship.alive() && ship.hull < ship.max_hull() {
+                    ship.hull = (ship.hull + 10).min(ship.max_hull());
+                }
+            }
+        }
     }
 
     fn process_colonies(&mut self) {
@@ -1798,6 +1818,43 @@ fn draw_galaxy(game: &GameState, mx: f32, my: f32) {
                         Color::new(0.75, 0.82, 0.92, 1.0),
                     );
                 }
+            }
+        }
+    }
+
+    // Flotten-Infopanel (bei Auswahl): Wer ist unterwegs, welche Schiffe
+    // mit welchem Hull-Zustand.
+    if let Some(fid) = game.selected_fleet {
+        if let Some(fleet) = game.fleets.iter().find(|f| f.id == fid) {
+            let alive: Vec<_> = fleet.ships.iter().filter(|s| s.alive()).collect();
+            let pw = 236.0;
+            let px = map_x + map_w - pw - 18.0;
+            let ph = 58.0 + alive.len() as f32 * 20.0;
+            let py = my_ + mh - 24.0 - ph;
+            draw_panel(px, py, pw, ph);
+            draw_text_shadow(px + 12.0, py + 22.0, 14.0, &format!("Flotte #{}", fleet.id), GOLD);
+            let owner_label = fleet.owner.label();
+            let ow = text_width(owner_label, 12.0);
+            draw_text(owner_label, px + pw - ow - 12.0, py + 22.0, 12.0, fleet.owner.color());
+            let mut sy = py + 42.0;
+            for ship in alive {
+                draw_text(&ship.kind.label(), px + 12.0, sy, 11.0, TEXT);
+                draw_bar(
+                    px + 118.0,
+                    sy - 9.0,
+                    64.0,
+                    5.0,
+                    ship.hull as f32 / ship.max_hull() as f32,
+                    Color::new(0.3, 0.9, 0.4, 1.0),
+                );
+                draw_text(
+                    &format!("{}/{}", ship.hull, ship.max_hull()),
+                    px + 190.0,
+                    sy,
+                    10.5,
+                    TEXT_DIM,
+                );
+                sy += 20.0;
             }
         }
     }
@@ -3249,6 +3306,24 @@ mod tests {
         let ai_fleet = game.fleets.iter().find(|f| f.owner == Faction::Ai).unwrap();
         assert_eq!(ai_fleet.target_id, Some(nearest_neutral));
         assert!(ai_fleet.in_transit());
+    }
+
+    #[test]
+    fn ships_repair_at_own_systems() {
+        let mut game = GameState::new();
+        // Spieler-Flotte dockt im Heimatsystem (eigen) -> repariert.
+        game.fleets[0].ships[0].hull = 5;
+        // KI-Flotte dockt im KI-System; dort repariert sie ebenfalls.
+        game.fleets[1].ships[0].hull = 5;
+        game.repair_docked_fleets();
+        assert_eq!(game.fleets[0].ships[0].hull, 15);
+        assert_eq!(game.fleets[1].ships[0].hull, 15);
+        // Nicht am eigenen System: keine Reparatur.
+        game.fleets[0].ships[0].hull = 5;
+        let ps = game.galaxy.player_start();
+        game.galaxy.systems[ps].owner = None;
+        game.repair_docked_fleets();
+        assert_eq!(game.fleets[0].ships[0].hull, 5);
     }
 
     #[test]
