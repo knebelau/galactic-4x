@@ -99,6 +99,8 @@ struct GameState {
     colony_open: bool,
     turn: u32,
     credits: i64,
+    /// Eigener Ressourcen-Pool der KI (spiegelt die Spieler-Oekonomie).
+    ai_credits: i64,
     rp: i64,
     log: Vec<String>,
     combat: CombatState,
@@ -132,11 +134,14 @@ impl GameState {
         );
 
         let planet_count = galaxy.systems[player_start].planets.len();
-        let colony = Colony::new(player_start, planet_count);
+        let colony = Colony::new(player_start, planet_count, Faction::Player);
+        let ai_colony =
+            Colony::new(ai_start, galaxy.systems[ai_start].planets.len(), Faction::Ai);
 
         let mut log = Vec::new();
         log.push("Neue Galaxie generiert.".to_string());
         log.push(format!("Spielerstarthafen: {}", galaxy.systems[player_start].name));
+        log.push(format!("KI-Basis: {}", galaxy.systems[ai_start].name));
 
         let mut background_stars = Vec::new();
         for _ in 0..160 {
@@ -150,12 +155,13 @@ impl GameState {
         GameState {
             galaxy,
             fleets: vec![player_fleet, ai_fleet],
-            colonies: vec![colony],
+            colonies: vec![colony, ai_colony],
             selected_system: None,
             selected_fleet: None,
             colony_open: false,
             turn: 1,
             credits: 150,
+            ai_credits: 150,
             rp: 50,
             log,
             combat: CombatState::new(),
@@ -190,14 +196,24 @@ impl GameState {
         )
     }
 
+    /// Einkommen nur der Spielerkolonien (fuer Top-Bar + Rundenende).
     fn total_income(&self) -> (i64, i64) {
         let mut credits = 0;
         let mut rp = 0;
-        for colony in &self.colonies {
+        for colony in self.colonies.iter().filter(|c| c.owner == Faction::Player) {
             credits += colony.credits_per_turn(self.tech.industrie);
             rp += colony.rp_per_turn();
         }
         (credits, rp)
+    }
+
+    /// Einkommen der KI-Kolonien (nur Credits; die KI forscht nicht).
+    fn ai_income(&self) -> i64 {
+        self.colonies
+            .iter()
+            .filter(|c| c.owner == Faction::Ai)
+            .map(|c| c.credits_per_turn(0))
+            .sum()
     }
 
     fn next_fleet_id(&self) -> u32 {
@@ -235,10 +251,11 @@ impl GameState {
     // ── Runde beenden ────────────────────────────────────────────────────
 
     fn end_turn(&mut self) {
-        // 1. Einkommen
+        // 1. Einkommen (Spieler + KI)
         let (inc_c, inc_r) = self.total_income();
         self.credits += inc_c;
         self.rp += inc_r;
+        self.ai_credits += self.ai_income();
 
         // 2. Kolonien verarbeiten (Wachstum + Bau-Warteschlange)
         self.process_colonies();
@@ -276,7 +293,7 @@ impl GameState {
             }
         }
 
-        // 5. KI-Zug
+        // 5. KI-Zug (Wirtschaft + Flottenbewegung)
         self.ai_turn();
 
         self.turn += 1;
@@ -287,20 +304,27 @@ impl GameState {
     fn process_colonies(&mut self) {
         let mut applied: Vec<(usize, BuildItem)> = Vec::new();
         for i in 0..self.colonies.len() {
+            let owner = self.colonies[i].owner;
             let colony = &mut self.colonies[i];
-            // Bevölkerungswachstum (Nahrung >= 2)
+            // Bevoelkerungswachstum (Nahrung >= 2)
             if colony.farming >= 2 && colony.population < 12 {
                 colony.population += 1;
                 colony.farming += 1;
             }
-            // Bau-Warteschlange
+            // Bau-Warteschlange: Kosten werden aus dem Ressourcen-Pool der
+            // Fraktion bei Fertigstellung abgebucht.
             if !colony.queue.is_empty() {
                 let cost = colony.queue[0].item.cost();
-                if self.credits >= cost {
+                let credits = if owner == Faction::Player {
+                    &mut self.credits
+                } else {
+                    &mut self.ai_credits
+                };
+                if *credits >= cost {
                     colony.queue[0].turns_left -= 1;
                     if colony.queue[0].turns_left == 0 {
                         let item = colony.queue.remove(0).item;
-                        self.credits -= cost;
+                        *credits -= cost;
                         applied.push((i, item));
                     }
                 }
@@ -313,6 +337,7 @@ impl GameState {
 
     fn apply_build_item(&mut self, colony_idx: usize, item: BuildItem) {
         let system_id = self.colonies[colony_idx].system_id;
+        let owner = self.colonies[colony_idx].owner;
         let system_name = self.galaxy.systems[system_id].name.clone();
         match item {
             BuildItem::Building(kind) => {
@@ -323,7 +348,7 @@ impl GameState {
                 let fleet_id = self
                     .fleets
                     .iter()
-                    .find(|f| f.owner == Faction::Player && f.system_id == Some(system_id))
+                    .find(|f| f.owner == owner && f.system_id == Some(system_id))
                     .map(|f| f.id);
                 if let Some(fid) = fleet_id {
                     if let Some(fleet) = self.fleets.iter_mut().find(|f| f.id == fid) {
@@ -331,7 +356,7 @@ impl GameState {
                     }
                 } else {
                     let id = self.next_fleet_id();
-                    let fleet = Fleet::docked(id, Faction::Player, system_id, vec![Ship::new(kind)]);
+                    let fleet = Fleet::docked(id, owner, system_id, vec![Ship::new(kind)]);
                     self.fleets.push(fleet);
                 }
                 self.log.push(format!("{} gebaut in {}", kind.label(), system_name));
@@ -373,10 +398,11 @@ impl GameState {
         // Kein Verteidiger -> System erobern
         self.galaxy.systems[target_id].owner = Some(owner);
         if owner == Faction::Player {
+            // Eroberung: gegnerische Kolonie im System zerstoeren, eigene anlegen.
             let planet_count = self.galaxy.systems[target_id].planets.len();
-            if !self.colonies.iter().any(|c| c.system_id == target_id) {
-                self.colonies.push(Colony::new(target_id, planet_count));
-            }
+            self.colonies.retain(|c| c.system_id != target_id);
+            self.colonies
+                .push(Colony::new(target_id, planet_count, Faction::Player));
             self.log.push(format!("System {} erobert!", target_name));
         } else {
             self.colonies.retain(|c| c.system_id != target_id);
@@ -422,14 +448,49 @@ impl GameState {
         self.fleets.retain(|f| f.ship_count() > 0 || f.in_transit());
         self.galaxy.systems[target_id].owner = Some(owner);
         let planet_count = self.galaxy.systems[target_id].planets.len();
-        self.colonies.push(Colony::new(target_id, planet_count));
+        self.colonies.push(Colony::new(target_id, planet_count, owner));
         self.log.push(format!(
             "Kolonie gegrundet in {} (Kolonieschiff aufgebraucht)",
             target_name
         ));
     }
 
+    /// KI-Wirtschaft: Fuellt die Bau-Warteschlange der KI-Kolonien, solange
+    /// die KI-Florte unterstaerkt ist. Zerstoerer bevorzugt, sonst Scouts.
+    fn ai_economy(&mut self) {
+        let ai_ships: usize = self
+            .fleets
+            .iter()
+            .filter(|f| f.owner == Faction::Ai)
+            .flat_map(|f| f.ships.iter())
+            .filter(|s| s.alive())
+            .count();
+        let ai_colony_indices: Vec<usize> = self
+            .colonies
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.owner == Faction::Ai)
+            .map(|(i, _)| i)
+            .collect();
+        for ci in ai_colony_indices {
+            if !self.colonies[ci].queue.is_empty() {
+                continue;
+            }
+            let item = if self.ai_credits >= ShipKind::Zerstoerer.cost() && ai_ships < 8 {
+                BuildItem::Ship(ShipKind::Zerstoerer)
+            } else if self.ai_credits >= ShipKind::Scout.cost() && ai_ships < 12 {
+                BuildItem::Ship(ShipKind::Scout)
+            } else {
+                continue;
+            };
+            self.colonies[ci].add_to_queue(item.clone());
+            self.log.push(format!("KI baut: {}", item.label()));
+        }
+    }
+
     fn ai_turn(&mut self) {
+        // Zuerst wirtschaften, dann Flotten bewegen.
+        self.ai_economy();
         let ai_fleets: Vec<u32> = self
             .fleets
             .iter()
@@ -1004,9 +1065,10 @@ fn finish_combat(game: &mut GameState) {
                 sys.owner = Some(Faction::Player);
             }
             let planet_count = game.galaxy.systems[system_id].planets.len();
-            if !game.colonies.iter().any(|c| c.system_id == system_id) {
-                game.colonies.push(Colony::new(system_id, planet_count));
-            }
+            // Eroberung: gegnerische Kolonie im System zerstoeren, eigene anlegen.
+            game.colonies.retain(|c| c.system_id != system_id);
+            game.colonies
+                .push(Colony::new(system_id, planet_count, Faction::Player));
             game.fleets.retain(|f| f.id != enemy_fleet_id);
             if let Some(fleet) = game.fleets.iter_mut().find(|f| f.id == player_fleet_id) {
                 fleet.ships = surviving_player
@@ -1949,6 +2011,66 @@ mod tests {
         assert_eq!(game.galaxy.systems[neutral].owner, None);
         assert!(!game.colonies.iter().any(|c| c.system_id == neutral));
         assert!(!game.fleets[0].in_transit());
+    }
+
+    #[test]
+    fn ai_economy_queues_ships() {
+        let mut game = GameState::new();
+        // KI startet mit eigener Kolonie.
+        assert!(game.colonies.iter().any(|c| c.owner == Faction::Ai));
+        game.ai_credits = 150;
+        game.ai_economy();
+        let colony = game.colonies.iter().find(|c| c.owner == Faction::Ai).unwrap();
+        assert_eq!(colony.queue.len(), 1);
+        // Zerstoerer werden bevorzugt.
+        assert_eq!(colony.queue[0].item.cost(), ShipKind::Zerstoerer.cost());
+    }
+
+    #[test]
+    fn ai_income_matches_ai_colonies_only() {
+        let game = GameState::new();
+        let expected: i64 = game
+            .colonies
+            .iter()
+            .filter(|c| c.owner == Faction::Ai)
+            .map(|c| c.credits_per_turn(0))
+            .sum();
+        assert_eq!(game.ai_income(), expected);
+        assert!(game.ai_income() > 0);
+        // Spieler-Einkommen zaehlt KI-Kolonien nicht.
+        let player_credits = game.total_income().0;
+        let only_player: i64 = game
+            .colonies
+            .iter()
+            .filter(|c| c.owner == Faction::Player)
+            .map(|c| c.credits_per_turn(0))
+            .sum();
+        assert_eq!(player_credits, only_player);
+    }
+
+    #[test]
+    fn capturing_ai_system_destroys_ai_colony() {
+        let mut game = GameState::new();
+        let ai_start = game.galaxy.ai_start();
+        // KI-Verteidiger entfernen, damit kampflos erobert werden kann.
+        game.fleets.retain(|f| f.owner == Faction::Player);
+        game.send_fleet(1, ai_start, 0);
+        for f in &mut game.fleets {
+            if f.in_transit() {
+                f.turns_left = 1;
+            }
+        }
+        game.end_turn();
+        assert_eq!(game.galaxy.systems[ai_start].owner, Some(Faction::Player));
+        // KI-Kolonie zerstoert, Spielerkolonie angelegt.
+        assert!(!game
+            .colonies
+            .iter()
+            .any(|c| c.system_id == ai_start && c.owner == Faction::Ai));
+        assert!(game
+            .colonies
+            .iter()
+            .any(|c| c.system_id == ai_start && c.owner == Faction::Player));
     }
 
     #[test]

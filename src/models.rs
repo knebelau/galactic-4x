@@ -416,6 +416,8 @@ pub struct BuildQueueItem {
 #[derive(Clone, Debug)]
 pub struct Colony {
     pub system_id: usize,
+    /// Gehoert die Kolonie dem Spieler oder der KI?
+    pub owner: Faction,
     pub population: i32,
     pub farming: i32,
     pub production: i32,
@@ -425,10 +427,11 @@ pub struct Colony {
 }
 
 impl Colony {
-    pub fn new(system_id: usize, planet_count: usize) -> Self {
+    pub fn new(system_id: usize, planet_count: usize, owner: Faction) -> Self {
         let population = 4 + planet_count as i32;
         Colony {
             system_id,
+            owner,
             population,
             farming: 1,
             production: (population - 2).max(0),
@@ -621,7 +624,7 @@ mod tests {
 
     #[test]
     fn colony_balance_and_income() {
-        let mut colony = Colony::new(0, 2);
+        let mut colony = Colony::new(0, 2, Faction::Player);
         assert!(colony.is_balanced());
         assert_eq!(colony.total_alloc(), colony.population);
         let credits = colony.credits_per_turn(0);
@@ -635,7 +638,7 @@ mod tests {
 
     #[test]
     fn colony_build_queue_limits() {
-        let mut colony = Colony::new(0, 1);
+        let mut colony = Colony::new(0, 1, Faction::Player);
         assert!(colony.add_to_queue(BuildItem::Building(BuildingKind::Fabrik)));
         // doppeltes Gebäude nicht erlaubt
         assert!(!colony.add_to_queue(BuildItem::Building(BuildingKind::Fabrik)));

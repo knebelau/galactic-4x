@@ -45,6 +45,7 @@ Der Browser-Build nutzt macroquads offizielle Web-Verteilung: der Binary-WASM
 - Hyperraum-Verbindungen (2 naechste Nachbarn pro System)
 - System-Klicks -> Detail-Panel; eigene Systeme oeffnen das Kolonie-Panel
 - Kolonie-Panel: Bevölkerungsaufteilung (Nahrung/Industrie/Forschung) mit +/- Buttons, Bau-Warteschlange (Max. 5, Fortschrittsbalken), Einkommen (BC/RP)
+- KI-Ökonomie: Die KI hat eine eigene Kolonie + Credits-Pool und baut pro Runde Schiffe nach (Zerstörer bevorzugt, sonst Scouts), solange ihre Flotte unter 8 bzw. 12 Schiffe bleibt; Eroberung zerstört die gegnerische Kolonie im System
 - Technologiebaum (Top-Bar-Button): 3 Kategorien x 2 Stufen (Antrieb, Waffen, Industrie), RP-basiert
 - Flotten-Bewegung: Flotte anklicken -> System anklicken; Ankunft bei gegnerischem System löst Kampf aus
 - Kolonisation: Ein Kolonieschiff in einem neutralen System lassen -> neue Kolonie (Schiff wird verbraucht); ohne Kolonieschiff bleibt das System frei
