@@ -1876,12 +1876,27 @@ fn draw_galaxy(game: &GameState, mx: f32, my: f32) {
             let pr = STAR_GLOW_RADIUS + 8.0 + i as f32 * 4.0;
             let px = sx + angle.cos() * pr;
             let py = sy + angle.sin() * pr;
-            draw_circle(px, py, 3.5, planet.biome.color());
+            // Jeder dritte Planet bekommt einen Ring (deterministisch
+            // ueber den Planetennamen gehasht).
+            let ring_hash: u32 = planet.name.bytes().map(|b| b as u32).sum();
+            let has_ring = ring_hash % 3 == 0;
+            if has_ring {
+                draw_ellipse_lines(
+                    px,
+                    py,
+                    7.5,
+                    2.6,
+                    12.0,
+                    1.0,
+                    Color::new(0.9, 0.8, 0.5, 0.55),
+                );
+            }
+            draw_circle(px, py, 4.2, planet.biome.color());
             // Lichtreflex: kleiner weisser Punkt oben links.
             draw_circle(
-                px - 1.2,
-                py - 1.2,
-                1.4,
+                px - 1.4,
+                py - 1.4,
+                1.5,
                 Color::new(1.0, 1.0, 1.0, 0.45),
             );
         }
