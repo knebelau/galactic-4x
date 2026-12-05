@@ -46,17 +46,20 @@ Der Browser-Build nutzt macroquads offizielle Web-Verteilung: der Binary-WASM
 - System-Klicks -> Detail-Panel; eigene Systeme oeffnen das Kolonie-Panel; Infopanel (Herrscher, Stern, Planeten) bei Auswahl
 - Kolonie-Panel: Bevoelkerungsaufteilung (Nahrung/Industrie/Forschung) mit +/- Buttons, Bau-Warteschlange (Max. 5, Fortschrittsbalken), Einkommen (BC/RP)
 - Planeten-Verbesserungen: Automatische Fabrik, Forschungslabor, Sensorarray (beleeuchtet das Systemgebiet), Bodenbatterie (+15 Schilde fuer die Verteidigung im Kampf), Handelszentrum (+8 BC/Runde); jedes Gebaeude nur einmal gebaut
+- Planeten-Spezialisierung: Biome (Terranisch/Ozean/Wueste/Vulkanisch), Reichtum (+15/30% Credits) und Groesse (+1/+3 BC) des Heimatplaneten wirken auf das Einkommen
 - Bevoelkerungswachstum: Kolonien wachsen, wenn Nahrung >= 2 (Limit 16)
-- KI-Oekonomie: Eigene Kolonie + Credits-/RP-Pool; baut Schiffe/Gebaeude nach (Kolonieschiff, Schlachtschiff, Handelszentrum, Kreuzer, Zerstoerer, Scout) und forscht selbst (Antrieb, Industrie); Eroberung zerstört die gegnerische Kolonie im System
+- KI-Oekonomie: Eigene Kolonie + Credits-/RP-Pool; baut Schiffe/Gebaeude nach (Kolonieschiff, Schlachtschiff, Handelszentrum, Bodenbatterie, Kreuzer, Bomber, Zerstoerer, Scout) und forscht selbst (Antrieb, Industrie); Eroberung zerstoert die gegnerische Kolonie im System
 - Technologiebaum (Top-Bar-Button): 3 Kategorien x 2 Stufen (Antrieb, Waffen, Industrie), RP-basiert
 - Flotten-Bewegung: Flotte anklicken -> System anklicken; unterwegs: gestrichelte Route; Ankunft bei gegnerischem System löst Kampf aus
 - Fog of War (beide Seiten): Unbekannte Systeme erscheinen als „?“; Startsystem + direkte Nachbarn sind anfangs bekannt. Ankünfte beleuchten das Zielsystem – Scouts mit erhoehter Sensorreichweite (0.32) statt lokal (0.14). Feindflotten werden nur an bekannten Standorten gezeichnet; die KI greift nur uber ihre eigenen Sensoren bekannte Spielersysteme an (kein Cheaten)
 - Kolonisation: Ein Kolonieschiff in einem neutralen System lassen -> neue Kolonie (Schiff wird verbraucht); ohne Kolonieschiff bleibt das System frei
-- Schiffsklassen: Scout, Kolonieschiff, Zerstoerer, Kreuzer (schnell, Bewegung 2), Schlachtschiff (schwer)
-- Taktikkampf: 12x8-Gitter, Initiative-Reihenfolge, Bewegung + Feuer pro Zug (Laser: Schilde absorbieren zuerst; Raketen: AOE + durchdringen Schilde), prozedurale Schiff-Sprites, Treffer-Blitz, Explosions-Ringe, Sieg -> System erobern + Kolonie anlegen
+- Schiffsklassen: Scout, Kolonieschiff, Zerstoerer, Kreuzer (schnell, Bewegung 2), Schlachtschiff (schwer), Bomber (ignoriert Schilde, kein AOE)
+- Taktikkampf: 12x8-Gitter, Initiative-Reihenfolge, Bewegung + Feuer pro Zug (Laser: Schilde absorbieren zuerst; Raketen: AOE + durchdringen Schilde; Bomber: immer direktes Hull), Ruezug-Option, prozedurale Schiff-Sprites, Treffer-Blitz, Explosions-Ringe, Sieg -> System erobern + Kolonie anlegen
+- Planetenverteidigung: Bewohnte Systeme ohne Verteidigungsflotte stellen eine Garnison (1 Zerstoerer, mit Bodenbatterie 2) - keine kampflose Eroberung
 - KI-Zug: Flotten mit Kolonieschiff kolonisieren das naechste neutrale System; andere Flotten greifen das naechste *bekannte* Spielersystem an
 - Sieg-/Niederlage-Bedingung: Sieg wenn der Spieler die gesamte Galaxie (inkl. neutraler Systeme) besitzt, Niederlage wenn alle Spielersysteme verloren
 - Neustart: "Neues Spiel"-Button im Ergebnis-Screen oder Taste `R`
+- Hotkeys: `E`/`Leertaste`/`Enter` = Runde beenden, `T` = Technologie, `ESC` = Auswahlheben, `F5`/`F9` = Speichern/Laden (nativ)
 - UI: MoO2-inspiriertes Theme – Stahlblaue Bevel-Panels, goldene Akzente, erhoehte Knoepfe, Nebelfelder + funkelnde Sterne + Planeten-Lichtreflexe auf der Karte (alles prozedural, keine Assets)
 
 ## Tests
