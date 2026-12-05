@@ -1702,8 +1702,26 @@ fn draw_galaxy(game: &GameState, mx: f32, my: f32) {
                 GOLD,
             );
         }
+        if game.selected_system == Some(system.id) {
+            // Umlaufbahnen des gewaehlten Systems einzeichnen.
+            for i in 0..system.planets.len() {
+                let pr = STAR_GLOW_RADIUS + 8.0 + i as f32 * 4.0;
+                draw_circle_lines(
+                    sx,
+                    sy,
+                    pr,
+                    1.0,
+                    Color::new(0.85, 0.75, 0.4, 0.22),
+                );
+            }
+        }
         for (i, planet) in system.planets.iter().enumerate() {
-            let angle = i as f32 * 2.4 + 0.6;
+            let sel = game.selected_system == Some(system.id);
+            let mut angle = i as f32 * 2.4 + 0.6;
+            if sel {
+                // Gewaehltes System: Planeten laufen langsam um den Stern.
+                angle += get_time() as f32 * 0.35 * (1.0 + i as f32 * 0.25);
+            }
             let pr = STAR_GLOW_RADIUS + 8.0 + i as f32 * 4.0;
             let px = sx + angle.cos() * pr;
             let py = sy + angle.sin() * pr;
