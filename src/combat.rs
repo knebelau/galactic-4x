@@ -70,8 +70,10 @@ impl CombatShip {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CombatResult {
-    PlayerWon,
-    PlayerLost,
+    /// Seite A (angreifende Flotte beim Aktivieren) hat gewonnen.
+    SideAWon,
+    /// Seite B (verteidigende Flotte) hat gewonnen.
+    SideBWon,
 }
 
 /// Waffentyp des aktuellen Schiffs: Laser (Einzelziel) oder Raketen (AOE).
@@ -105,6 +107,9 @@ pub struct CombatState {
     pub defending_fleet_id: u32,
     pub player_fleet_id: u32,
     pub enemy_fleet_id: u32,
+    /// Faktionen der beiden Seiten (A = Seite der player_fleet_id).
+    pub side_a_faction: Faction,
+    pub side_b_faction: Faction,
     pub ships: Vec<CombatShip>,
     pub turn_order: Vec<usize>,
     pub current_idx: usize,
@@ -129,6 +134,8 @@ impl CombatState {
             defending_fleet_id: 0,
             player_fleet_id: 0,
             enemy_fleet_id: 0,
+            side_a_faction: Faction::Player,
+            side_b_faction: Faction::Ai,
             ships: Vec::new(),
             turn_order: Vec::new(),
             current_idx: 0,
@@ -163,6 +170,25 @@ impl CombatState {
             self.player_fleet_id = defending.id;
             self.enemy_fleet_id = arriving.id;
         }
+        // Seiten-Faktionen: A = Seite der player_fleet_id, B = die andere.
+        self.side_a_faction = if self.player_fleet_id == arriving.id {
+            arriving.owner
+        } else {
+            defending.owner
+        };
+        self.side_b_faction = if self.enemy_fleet_id == arriving.id {
+            arriving.owner
+        } else {
+            defending.owner
+        };
+        if self.side_b_faction == self.side_a_faction {
+            // Absicherung: zwei gleiche Fraktionen koennen nicht kaempfen.
+            self.side_b_faction = match self.side_a_faction {
+                Faction::Player => Faction::Ai,
+                Faction::Ai => Faction::Ai2,
+                Faction::Ai2 => Faction::Ai,
+            };
+        }
         self.ships.clear();
         self.log.clear();
         self.result = None;
@@ -171,14 +197,14 @@ impl CombatState {
         let mut player_ships: Vec<(u32, ShipKind)> = Vec::new();
         let mut enemy_ships: Vec<(u32, ShipKind)> = Vec::new();
         for s in arriving.alive_ships() {
-            if arriving.owner == Faction::Player {
+            if arriving.owner == self.side_a_faction {
                 player_ships.push((arriving.id, s.kind));
             } else {
                 enemy_ships.push((arriving.id, s.kind));
             }
         }
         for s in defending.alive_ships() {
-            if defending.owner == Faction::Player {
+            if defending.owner == self.side_a_faction {
                 player_ships.push((defending.id, s.kind));
             } else {
                 enemy_ships.push((defending.id, s.kind));
@@ -190,11 +216,18 @@ impl CombatState {
 
         for (i, (fleet_id, kind)) in player_ships.iter().enumerate() {
             let y = spread_y(i, player_count, GRID_H);
-            self.ships.push(CombatShip::new(*fleet_id, Faction::Player, *kind, 1, y));
+            self.ships
+                .push(CombatShip::new(*fleet_id, self.side_a_faction, *kind, 1, y));
         }
         for (i, (fleet_id, kind)) in enemy_ships.iter().enumerate() {
             let y = spread_y(i, enemy_count, GRID_H);
-            self.ships.push(CombatShip::new(*fleet_id, Faction::Ai, *kind, GRID_W - 2, y));
+            self.ships.push(CombatShip::new(
+                *fleet_id,
+                self.side_b_faction,
+                *kind,
+                GRID_W - 2,
+                y,
+            ));
         }
 
         // Verteidiger-Bonus (Bodenbatterie): Schilde des Verteidigers+
@@ -450,20 +483,20 @@ impl CombatState {
     }
 
     pub fn check_result(&mut self) {
-        let player_alive = self
+        let side_a_alive = self
             .ships
             .iter()
-            .any(|s| s.alive() && s.faction == Faction::Player);
-        let enemy_alive = self
+            .any(|s| s.alive() && s.faction == self.side_a_faction);
+        let side_b_alive = self
             .ships
             .iter()
-            .any(|s| s.alive() && s.faction == Faction::Ai);
-        if !enemy_alive && player_alive {
-            self.result = Some(CombatResult::PlayerWon);
-            self.push_log("Sieger: Spieler!".to_string());
-        } else if !player_alive && enemy_alive {
-            self.result = Some(CombatResult::PlayerLost);
-            self.push_log("Sieger: KI!".to_string());
+            .any(|s| s.alive() && s.faction == self.side_b_faction);
+        if !side_b_alive && side_a_alive {
+            self.result = Some(CombatResult::SideAWon);
+            self.push_log(format!("Sieger: {}!", self.side_a_faction.label()));
+        } else if !side_a_alive && side_b_alive {
+            self.result = Some(CombatResult::SideBWon);
+            self.push_log(format!("Sieger: {}!", self.side_b_faction.label()));
         }
     }
 

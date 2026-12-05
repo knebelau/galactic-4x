@@ -475,7 +475,7 @@ impl GameState {
 
     /// Serialisiert den Spielstand: Header + Seed + Befehle.
     fn to_save_string(&self) -> String {
-        let mut out = String::from("G4X8;");
+        let mut out = String::from("G4X9;");
         out.push_str(&self.seed.to_string());
         out.push(';');
         let cmds: Vec<String> = self.history.iter().map(|c| c.encode()).collect();
@@ -562,6 +562,19 @@ impl GameState {
             if self.process_arrival(fleet_id, owner, target_id) {
                 combat_started = true;
             }
+        }
+
+        // 4b. Kampf zwischen zwei KI-Fraktionen: sofort (deterministisch)
+        // abwickeln - der Spieler ist nicht im Spiel.
+        if self.combat.active
+            && self
+                .combat
+                .ships
+                .iter()
+                .all(|s| s.faction != Faction::Player)
+        {
+            auto_resolve_combat(self);
+            finish_combat(self);
         }
 
         // 5. KI-Zuege (Wirtschaft + Flottenbewegung), je Fraktion.
@@ -947,8 +960,10 @@ impl GameState {
                 .unwrap_or(false);
             // Flotten mit Kolonieschiff kolonisieren das naechste neutrale
             // System; andere Flotten greifen die naechsten *bekannten*
-            // Spielersysteme an (umgehrter Fog of War: die KI sieht den
-            // Spieler nur ueber ihre eigenen Sensoren).
+            // Spielersysteme ANGREIFEN (umgehrter Fog of War: die KI sieht
+            // den Gegner nur ueber ihre eigenen Sensoren). Fraktionen
+            // kaempfen auch gegeneinander (MoO2-Treue): Ziel ist jedes
+            // bekannte, fremd-eigene System.
             let candidates: Vec<usize> = if has_colony_ship {
                 self.galaxy
                     .systems
@@ -960,7 +975,11 @@ impl GameState {
                 self.galaxy
                     .systems
                     .iter()
-                    .filter(|s| s.owner == Some(Faction::Player) && self.ai_states[idx].known[s.id])
+                    .filter(|s| {
+                        s.owner.is_some()
+                            && s.owner != Some(faction)
+                            && self.ai_states[idx].known[s.id]
+                    })
                     .map(|s| s.id)
                     .collect()
             };
@@ -1654,75 +1673,58 @@ fn finish_combat(game: &mut GameState) {
     let system_id = game.combat.system_id;
     let player_fleet_id = game.combat.player_fleet_id;
     let enemy_fleet_id = game.combat.enemy_fleet_id;
-    let surviving_player: Vec<CombatShip> = game
+    let side_a = game.combat.side_a_faction;
+    let side_b = game.combat.side_b_faction;
+    // Sieger/-verlierer generisch ermitteln (KI kaempft gegen KI tauscht
+    // nur die Seiten).
+    let (winner, _loser, winner_fleet, loser_fleet) = match result {
+        CombatResult::SideAWon => (side_a, side_b, player_fleet_id, enemy_fleet_id),
+        CombatResult::SideBWon => (side_b, side_a, enemy_fleet_id, player_fleet_id),
+    };
+    let surviving_winner: Vec<CombatShip> = game
         .combat
         .ships
         .iter()
-        .filter(|s| s.alive() && s.faction == Faction::Player)
-        .cloned()
-        .collect();
-    let surviving_enemy: Vec<CombatShip> = game
-        .combat
-        .ships
-        .iter()
-        .filter(|s| s.alive() && s.faction == Faction::Ai)
+        .filter(|s| s.alive() && s.faction == winner)
         .cloned()
         .collect();
 
-    match result {
-        CombatResult::PlayerWon => {
-            if let Some(sys) = game.galaxy.systems.get_mut(system_id) {
-                sys.owner = Some(Faction::Player);
-            }
-            // Eroberung: gegnerische Kolonie im System zerstoeren, eigene anlegen.
-            game.colonies.retain(|c| c.system_id != system_id);
-            game.colonies
-                .push(Colony::new(&game.galaxy.systems[system_id], Faction::Player));
-            game.fleets.retain(|f| f.id != enemy_fleet_id);
-            if let Some(fleet) = game.fleets.iter_mut().find(|f| f.id == player_fleet_id) {
-                fleet.ships = surviving_player
-                    .iter()
-                    .map(|s| Ship {
-                        kind: s.kind,
-                        hull: s.hull,
-                        shields: s.shields,
-                    })
-                    .collect();
-                fleet.system_id = Some(system_id);
-                fleet.origin_id = system_id;
-                fleet.target_id = None;
-                fleet.turns_left = 0;
-            }
-            game.log.push(format!("System {} erobert!", game.galaxy.systems[system_id].name));
-        }
-        CombatResult::PlayerLost => {
-            if let Some(sys) = game.galaxy.systems.get_mut(system_id) {
-                sys.owner = Some(Faction::Ai);
-            }
-            game.colonies.retain(|c| c.system_id != system_id);
-            game.fleets.retain(|f| f.id != player_fleet_id);
-            if let Some(fleet) = game.fleets.iter_mut().find(|f| f.id == enemy_fleet_id) {
-                fleet.ships = surviving_enemy
-                    .iter()
-                    .map(|s| Ship {
-                        kind: s.kind,
-                        hull: s.hull,
-                        shields: s.shields,
-                    })
-                    .collect();
-                fleet.system_id = Some(system_id);
-                fleet.origin_id = system_id;
-                fleet.target_id = None;
-                fleet.turns_left = 0;
-            }
-            game.log.push("System verloren!".to_string());
-        }
+    if let Some(sys) = game.galaxy.systems.get_mut(system_id) {
+        sys.owner = Some(winner);
     }
+    // Eroberung: gegnerische Kolonie im System zerstoeren. Der Sieger
+    // legt nur der Spieler automatisch eine Kolonie an (MoO2: Eroberer
+    // braucht ein Kolonieschiff).
+    game.colonies.retain(|c| c.system_id != system_id);
+    if winner == Faction::Player {
+        game.colonies
+            .push(Colony::new(&game.galaxy.systems[system_id], Faction::Player));
+    }
+    game.fleets.retain(|f| f.id != loser_fleet);
+    if let Some(fleet) = game.fleets.iter_mut().find(|f| f.id == winner_fleet) {
+        fleet.ships = surviving_winner
+            .iter()
+            .map(|s| Ship {
+                kind: s.kind,
+                hull: s.hull,
+                shields: s.shields,
+            })
+            .collect();
+        fleet.system_id = Some(system_id);
+        fleet.origin_id = system_id;
+        fleet.target_id = None;
+        fleet.turns_left = 0;
+    }
+    game.log.push(format!(
+        "System {} erobert von {}!",
+        game.galaxy.systems[system_id].name,
+        winner.label()
+    ));
     game.combat.deactivate();
     game.screen = Screen::Galaxy;
     game.selected_fleet = None;
     game.selected_system = Some(system_id);
-    game.colony_open = result == CombatResult::PlayerWon;
+    game.colony_open = winner == Faction::Player;
     game.check_outcome();
     game.trim_log();
 }
@@ -3039,7 +3041,7 @@ fn draw_combat(game: &GameState, mx: f32, my: f32) {
 
     // Ergebnis-Overlay
     if game.combat.is_over() {
-        let won = game.combat.result == Some(CombatResult::PlayerWon);
+        let won = game.combat.result == Some(CombatResult::SideAWon);
         let msg = if won {
             "SIEG! System erobert"
         } else {
@@ -3215,7 +3217,7 @@ impl SaveCommand {
 /// Daten ungueltig sind.
 fn replay_save(data: &str) -> Option<GameState> {
     let mut parts = data.split(';');
-    if parts.next()? != "G4X8" {
+    if parts.next()? != "G4X9" {
         return None;
     }
     let seed: u64 = parts.next()?.parse().ok()?;
@@ -3586,6 +3588,38 @@ mod tests {
         let fleet = fleet.unwrap();
         assert_eq!(fleet.system_id, Some(ai2_start));
         assert!(fleet.ships.iter().all(|s| s.alive()));
+    }
+
+    #[test]
+    fn ai_vs_ai_combat_resolves_automatically() {
+        let mut game = GameState::new();
+        let ai2_start = game.galaxy.ai2_start();
+        // KI 2 hat eine Kolonie + Verteidigungsflotte im Startsystem.
+        assert!(game.colonies.iter().any(|c| c.system_id == ai2_start));
+        // Spieler schickt die KI-Flotte per Hand zu KI 2 (Uebergabe an
+        // die Simulation: send_fleet + end_turn).
+        let ai_fleet_id = game
+            .fleets
+            .iter()
+            .find(|f| f.owner == Faction::Ai)
+            .map(|f| f.id)
+            .unwrap();
+        // KI-Flotte stoerken, damit sie den Kampf gewinnt/verliert -
+        // wichtig ist nur: kein Spieler ist beteiligt.
+        game.send_fleet(ai_fleet_id, ai2_start, 0);
+        if let Some(f) = game.fleets.iter_mut().find(|f| f.id == ai_fleet_id) {
+            f.turns_left = 1;
+        }
+        game.end_turn();
+        // Der Kampf muss automatisch abgewickelt sein (Spieler nicht
+        // im Spiel) - kein Kampf-Bildschirm, kein haengender Kampf.
+        assert!(!game.combat.active, "KI-vs-KI-Kampf bleibt haengen");
+        assert!(game.screen == Screen::Galaxy);
+        // Entweder KI oder KI 2 haelt das System; die Logmeldung
+        // bestaetigt die Eroberung.
+        let owner = game.galaxy.systems[ai2_start].owner;
+        assert!(owner == Some(Faction::Ai) || owner == Some(Faction::Ai2));
+        assert!(game.log.iter().any(|l| l.contains("erobert von")));
     }
 
     #[test]
@@ -4031,8 +4065,8 @@ mod tests {
     #[test]
     fn replay_rejects_garbage() {
         assert!(replay_save("nicht einmal ein Spielstand").is_none());
-        assert!(replay_save("G4X8;abc;").is_none());
-        assert!(replay_save("G4X8;123;X").is_none());
+        assert!(replay_save("G4X9;abc;").is_none());
+        assert!(replay_save("G4X9;123;X").is_none());
         // Altformate (G4X1..G4X4) werden bewusst abgelehnt: die Bau-Codes
         // und Kampf-Regeln haben sich geaendert.
         assert!(replay_save("G4X1;123;E").is_none());
@@ -4042,5 +4076,6 @@ mod tests {
         assert!(replay_save("G4X5;123;E").is_none());
         assert!(replay_save("G4X6;123;E").is_none());
         assert!(replay_save("G4X7;123;E").is_none());
+        assert!(replay_save("G4X8;123;E").is_none());
     }
 }
