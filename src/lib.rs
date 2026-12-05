@@ -433,7 +433,7 @@ impl GameState {
 
     /// Serialisiert den Spielstand: Header + Seed + Befehle.
     fn to_save_string(&self) -> String {
-        let mut out = String::from("G4X4;");
+        let mut out = String::from("G4X5;");
         out.push_str(&self.seed.to_string());
         out.push(';');
         let cmds: Vec<String> = self.history.iter().map(|c| c.encode()).collect();
@@ -1394,6 +1394,16 @@ fn combat_click(game: &mut GameState, mx: f32, my: f32) {
         }
     }
 
+    // Auto-Schlacht (Spieler): Restkampf deterministisch abwickeln.
+    if !game.combat.is_over() && game.combat.current_is_player() {
+        let auto_btn = Button::new(sw - 600.0, sh - 60.0, 180.0, 42.0, "Auto-Schlacht");
+        if auto_btn.contains(mx, my) {
+            game.record(SaveCommand::CombatAuto);
+            auto_resolve_combat(game);
+            return;
+        }
+    }
+
     // Ruezug (Spieler): Flotte zieht sich zurueck.
     if !game.combat.is_over() && game.combat.current_is_player() {
         let retreat_btn = Button::new(sw - 400.0, sh - 60.0, 180.0, 42.0, "Zurueichen");
@@ -1492,6 +1502,24 @@ fn ai_action(game: &mut GameState) {
         game.combat.move_current(tx, ty);
     }
     game.combat.end_turn();
+}
+
+/// Laesst den restlichen Taktikkampf automatisch (deterministisch) bis
+/// zum Ende ablaufen - beide Seiten mit derselben einfachen Taktik.
+fn auto_resolve_combat(game: &mut GameState) {
+    if game.combat.is_over() {
+        return;
+    }
+    // Safeguard: maximal 500 Halbzuege, dann notfalls beenden.
+    for _ in 0..500 {
+        if game.combat.is_over() {
+            return;
+        }
+        if game.combat.current_ship().is_none() {
+            return;
+        }
+        ai_action(game);
+    }
 }
 
 /// Der Spieler bricht den Kampf ab: Die eigenen Schiffe kehren in ihr
@@ -2894,6 +2922,12 @@ fn draw_combat(game: &GameState, mx: f32, my: f32) {
         }
     }
 
+    // Auto-Schlacht (Spieler)
+    if !game.combat.is_over() && game.combat.current_is_player() {
+        let auto_btn = Button::new(sw - 600.0, sh - 60.0, 180.0, 42.0, "Auto-Schlacht");
+        draw_button(&auto_btn, (mx, my));
+    }
+
     // Ruezug (Spieler)
     if !game.combat.is_over() && game.combat.current_is_player() {
         let retreat_btn = Button::new(sw - 400.0, sh - 60.0, 180.0, 42.0, "Zurueichen");
@@ -2949,6 +2983,7 @@ enum SaveCommand {
     CombatFire { target: usize },
     CombatMove { x: u32, y: u32 },
     CombatRetreat,
+    CombatAuto,
     CombatFinish,
 }
 
@@ -3008,7 +3043,8 @@ impl SaveCommand {
             }
             SaveCommand::CombatFire { target } => format!("F{}", target),
             SaveCommand::CombatMove { x, y } => format!("V{}:{}", x, y),
-            SaveCommand::CombatRetreat => "R".to_string(),
+            SaveCommand::CombatRetreat => "Q".to_string(),
+            SaveCommand::CombatAuto => "S".to_string(),
             SaveCommand::CombatFinish => "Z".to_string(),
         }
     }
@@ -3070,7 +3106,8 @@ impl SaveCommand {
                 let (x, y) = pair()?;
                 Some(SaveCommand::CombatMove { x, y })
             }
-            'R' => Some(SaveCommand::CombatRetreat),
+            'Q' => Some(SaveCommand::CombatRetreat),
+            'S' => Some(SaveCommand::CombatAuto),
             'Z' => Some(SaveCommand::CombatFinish),
             _ => None,
         }
@@ -3081,7 +3118,7 @@ impl SaveCommand {
 /// Daten ungueltig sind.
 fn replay_save(data: &str) -> Option<GameState> {
     let mut parts = data.split(';');
-    if parts.next()? != "G4X4" {
+    if parts.next()? != "G4X5" {
         return None;
     }
     let seed: u64 = parts.next()?.parse().ok()?;
@@ -3128,6 +3165,7 @@ fn apply_save_command(game: &mut GameState, cmd: SaveCommand) {
             }
         }
         SaveCommand::CombatRetreat => retreat_combat(game),
+        SaveCommand::CombatAuto => auto_resolve_combat(game),
         SaveCommand::CombatFinish => finish_combat(game),
     }
     // KI-Aktionen im Kampf laufen automatisch (wie im Hauptloop).
@@ -3534,6 +3572,28 @@ mod tests {
     }
 
     #[test]
+    fn auto_resolve_combat_runs_to_end() {
+        let mut game = GameState::new();
+        let ai_start = game.galaxy.ai_start();
+        game.fleets.retain(|f| f.owner == Faction::Player);
+        // Ueberlegene Streitmacht: Auto-Schlacht muss zum Ende fuehren.
+        game.fleets[0].ships.push(Ship::new(ShipKind::Schlachtschiff));
+        game.fleets[0].ships.push(Ship::new(ShipKind::Schlachtschiff));
+        game.send_fleet(1, ai_start, 0);
+        for f in &mut game.fleets {
+            if f.in_transit() {
+                f.turns_left = 1;
+            }
+        }
+        game.end_turn();
+        assert!(game.combat.active);
+        game.record(SaveCommand::CombatAuto);
+        auto_resolve_combat(&mut game);
+        assert!(game.combat.is_over());
+        assert!(game.combat.result.is_some());
+    }
+
+    #[test]
     fn combat_retreat_sends_fleet_home() {
         let mut game = GameState::new();
         let ai_start = game.galaxy.ai_start();
@@ -3757,6 +3817,7 @@ mod tests {
             SaveCommand::CombatFire { target: 4 },
             SaveCommand::CombatMove { x: 2, y: 5 },
             SaveCommand::CombatRetreat,
+            SaveCommand::CombatAuto,
             SaveCommand::QueueBuild {
                 colony: 0,
                 item: BuildItem::Ship(ShipKind::Bomber),
@@ -3816,12 +3877,13 @@ mod tests {
     #[test]
     fn replay_rejects_garbage() {
         assert!(replay_save("nicht einmal ein Spielstand").is_none());
-        assert!(replay_save("G4X4;abc;").is_none());
-        assert!(replay_save("G4X4;123;X").is_none());
-        // Altformate (G4X1/G4X2/G4X3) werden bewusst abgelehnt: die
-        // Bau-Codes und Kampf-Regeln haben sich geaendert.
+        assert!(replay_save("G4X5;abc;").is_none());
+        assert!(replay_save("G4X5;123;X").is_none());
+        // Altformate (G4X1..G4X4) werden bewusst abgelehnt: die Bau-Codes
+        // und Kampf-Regeln haben sich geaendert.
         assert!(replay_save("G4X1;123;E").is_none());
         assert!(replay_save("G4X2;123;E").is_none());
         assert!(replay_save("G4X3;123;E").is_none());
+        assert!(replay_save("G4X4;123;E").is_none());
     }
 }
