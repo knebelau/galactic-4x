@@ -209,24 +209,19 @@ impl GameState {
         if self.outcome.is_some() {
             return;
         }
+        let total = self.galaxy.systems.len();
         let player_systems = self
             .galaxy
             .systems
             .iter()
             .filter(|s| s.owner == Some(Faction::Player))
             .count();
-        let ai_systems = self
-            .galaxy
-            .systems
-            .iter()
-            .filter(|s| s.owner == Some(Faction::Ai))
-            .count();
         if player_systems == 0 {
             self.outcome = Some(GameOutcome::Defeat);
             self.log.push("Niederlage – alle Systeme verloren!".to_string());
-        } else if ai_systems == 0 {
+        } else if player_systems == total {
             self.outcome = Some(GameOutcome::Victory);
-            self.log.push("Sieg – alle KI-Systeme erobert!".to_string());
+            self.log.push("Sieg – die gesamte Galaxie gehoert dir!".to_string());
         }
         self.trim_log();
     }
@@ -352,6 +347,12 @@ impl GameState {
             self.log.push(format!("{}-Flotte erreicht {}", owner.label(), target_name));
             return false;
         }
+        // Neutrales (unbewohntes) System: nur ein Kolonieschiff kann dort
+        // eine Kolonie gruenden.
+        if target_owner.is_none() {
+            self.handle_neutral_arrival(fleet_id, owner, target_id);
+            return false;
+        }
         // Invasion!
         let defender_id = target_owner.and_then(|def_owner| {
             self.fleets
@@ -382,6 +383,50 @@ impl GameState {
             self.log.push(format!("System {} verloren!", target_name));
         }
         false
+    }
+
+    /// Ankunft in einem neutralen System: ein Kolonieschiff gruendet eine
+    /// Kolonie (und wird dabei verbraucht), sonst passiert nichts.
+    fn handle_neutral_arrival(&mut self, fleet_id: u32, owner: Faction, target_id: usize) {
+        let target_name = self.galaxy.systems[target_id].name.clone();
+        let has_colony_ship = self
+            .fleets
+            .iter()
+            .find(|f| f.id == fleet_id)
+            .map(|f| {
+                f.ships
+                    .iter()
+                    .any(|s| s.alive() && s.kind == ShipKind::Kolonieschiff)
+            })
+            .unwrap_or(false);
+        if !has_colony_ship {
+            self.log.push(format!(
+                "{} ist unbewohnt – ein Kolonieschiff wird benoetigt",
+                target_name
+            ));
+            return;
+        }
+        // Ein Kolonieschiff wird fuer die Gruendung verbraucht.
+        let mut used = false;
+        if let Some(fleet) = self.fleets.iter_mut().find(|f| f.id == fleet_id) {
+            fleet.ships.retain(|s| {
+                if !used && s.alive() && s.kind == ShipKind::Kolonieschiff {
+                    used = true;
+                    false
+                } else {
+                    true
+                }
+            });
+        }
+        // Leere Flotten nach der Kolonisation entfernen.
+        self.fleets.retain(|f| f.ship_count() > 0 || f.in_transit());
+        self.galaxy.systems[target_id].owner = Some(owner);
+        let planet_count = self.galaxy.systems[target_id].planets.len();
+        self.colonies.push(Colony::new(target_id, planet_count));
+        self.log.push(format!(
+            "Kolonie gegrundet in {} (Kolonieschiff aufgebraucht)",
+            target_name
+        ));
     }
 
     fn ai_turn(&mut self) {
@@ -1038,7 +1083,7 @@ fn draw_outcome_overlay(game: &GameState, outcome: GameOutcome, mx: f32, my: f32
     };
     draw_centered_text(title, sw / 2.0, sh / 2.0 - 40.0, 46.0, color);
     let subtitle = match outcome {
-        GameOutcome::Victory => "Alle KI-Systeme sind erobert.",
+        GameOutcome::Victory => "Die gesamte Galaxie gehoert dir.",
         GameOutcome::Defeat => "Alle Spielersysteme sind verloren.",
     };
     draw_centered_text(subtitle, sw / 2.0, sh / 2.0 + 4.0, 18.0, WHITE);
@@ -1119,6 +1164,15 @@ fn draw_galaxy(game: &GameState, mx: f32, my: f32) {
         let (sx, sy) = game.system_pos(system);
         if let Some(owner) = system.owner {
             draw_circle_lines(sx, sy, STAR_GLOW_RADIUS + 5.0, 2.0, owner.color());
+        } else {
+            // Neutrales System: grauer Ring
+            draw_circle_lines(
+                sx,
+                sy,
+                STAR_GLOW_RADIUS + 5.0,
+                1.5,
+                Color::new(0.55, 0.60, 0.68, 0.7),
+            );
         }
         if game.selected_system == Some(system.id) {
             draw_circle_lines(
@@ -1820,15 +1874,81 @@ mod tests {
     }
 
     #[test]
-    fn outcome_victory_when_no_ai_systems() {
+    fn outcome_victory_when_player_owns_everything() {
         let mut game = GameState::new();
+        for sys in &mut game.galaxy.systems {
+            sys.owner = Some(Faction::Player);
+        }
+        game.check_outcome();
+        assert_eq!(game.outcome, Some(GameOutcome::Victory));
+    }
+
+    #[test]
+    fn victory_not_triggered_while_neutral_systems_remain() {
+        let mut game = GameState::new();
+        // Alle KI-Systeme erobern, neutrale bleiben frei.
         for sys in &mut game.galaxy.systems {
             if sys.owner == Some(Faction::Ai) {
                 sys.owner = Some(Faction::Player);
             }
         }
         game.check_outcome();
-        assert_eq!(game.outcome, Some(GameOutcome::Victory));
+        assert_eq!(game.outcome, None);
+    }
+
+    #[test]
+    fn colony_ship_founds_colony_at_neutral_system() {
+        let mut game = GameState::new();
+        let neutral = game
+            .galaxy
+            .systems
+            .iter()
+            .find(|s| s.owner.is_none())
+            .map(|s| s.id)
+            .expect("es muss neutrale Systeme geben");
+        game.send_fleet(1, neutral, 0);
+        // Transit sofort abschliessen: Flotte kommt diese Runde an.
+        for f in &mut game.fleets {
+            if f.in_transit() {
+                f.turns_left = 1;
+            }
+        }
+        game.end_turn();
+        assert_eq!(game.galaxy.systems[neutral].owner, Some(Faction::Player));
+        assert!(game.colonies.iter().any(|c| c.system_id == neutral));
+        // Kolonieschiff ist fuer die Gruendung verbraucht.
+        if let Some(fleet) = game.fleets.iter().find(|f| f.id == 1) {
+            assert!(!fleet.ships.iter().any(|s| s.kind == ShipKind::Kolonieschiff));
+        }
+        // Kein Kampf in einem neutralen System.
+        assert_ne!(game.screen, Screen::Combat);
+    }
+
+    #[test]
+    fn neutral_system_not_claimed_without_colony_ship() {
+        let mut game = GameState::new();
+        let neutral = game
+            .galaxy
+            .systems
+            .iter()
+            .find(|s| s.owner.is_none())
+            .map(|s| s.id)
+            .unwrap();
+        // Kolonieschiff aus der Startflotte entfernen.
+        game.fleets[0]
+            .ships
+            .retain(|s| s.kind != ShipKind::Kolonieschiff);
+        game.send_fleet(1, neutral, 0);
+        for f in &mut game.fleets {
+            if f.in_transit() {
+                f.turns_left = 1;
+            }
+        }
+        game.end_turn();
+        // System bleibt neutral, Flotte dockt aber an.
+        assert_eq!(game.galaxy.systems[neutral].owner, None);
+        assert!(!game.colonies.iter().any(|c| c.system_id == neutral));
+        assert!(!game.fleets[0].in_transit());
     }
 
     #[test]

@@ -223,6 +223,15 @@ mod tests {
         let ai = g.ai_start();
         assert!(ps < g.systems.len() && ai < g.systems.len());
         assert_ne!(ps, ai);
+        // Alle Nicht-Startsysteme sind neutral (owner: None)
+        assert!(g.systems.iter().any(|s| s.owner.is_none()));
+        assert_eq!(
+            g.systems
+                .iter()
+                .filter(|s| s.owner.is_some())
+                .count(),
+            2
+        );
         // Jedes System hat 1-3 Planeten
         for s in &g.systems {
             assert!(s.planets.len() >= 1 && s.planets.len() <= 3);

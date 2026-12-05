@@ -41,15 +41,16 @@ Der Browser-Build nutzt macroquads offizielle Web-Verteilung: der Binary-WASM
 
 ## Spielstand
 
-- Galaxiekarte: 12–15 Systeme, Zufallsnamen, Sternfarben (Gelb/Rot/Blau/Weiss), 1–3 Planeten pro System (Biome, Groesse, Mineralienreichtum)
+- Galaxiekarte: 12–15 Systeme, Zufallsnamen, Sternfarben (Gelb/Rot/Blau/Weiss), 1–3 Planeten pro System (Biome, Groesse, Mineralienreichtum); Nicht-Startsysteme sind neutral (grauer Ring)
 - Hyperraum-Verbindungen (2 naechste Nachbarn pro System)
 - System-Klicks -> Detail-Panel; eigene Systeme oeffnen das Kolonie-Panel
 - Kolonie-Panel: Bevölkerungsaufteilung (Nahrung/Industrie/Forschung) mit +/- Buttons, Bau-Warteschlange (Max. 5, Fortschrittsbalken), Einkommen (BC/RP)
 - Technologiebaum (Top-Bar-Button): 3 Kategorien x 2 Stufen (Antrieb, Waffen, Industrie), RP-basiert
 - Flotten-Bewegung: Flotte anklicken -> System anklicken; Ankunft bei gegnerischem System löst Kampf aus
+- Kolonisation: Ein Kolonieschiff in einem neutralen System lassen -> neue Kolonie (Schiff wird verbraucht); ohne Kolonieschiff bleibt das System frei
 - Taktikkampf: 12x8-Gitter, Initiative-Reihenfolge, Bewegung + Feuer pro Zug (Laser: Schilde absorbieren zuerst; Raketen: AOE + durchdringen Schilde), Sieg -> System erobern + Kolonie anlegen
 - KI-Zug: bewegt Flotten Richtung naechstes Spielersystem
-- Sieg-/Niederlage-Bedingung: Sieg wenn alle KI-Systeme erobert, Niederlage wenn alle Spielersysteme verloren
+- Sieg-/Niederlage-Bedingung: Sieg wenn der Spieler die gesamte Galaxie (inkl. neutraler Systeme) besitzt, Niederlage wenn alle Spielersysteme verloren
 - Neustart: "Neues Spiel"-Button im Ergebnis-Screen oder Taste `R`
 - "Runde beenden"-Button: Einkommen, Kolonie-Wachstum, Bau-Fortschritt, Flotten-Transit, Kampf-Ausloeser, KI-Zug
 
