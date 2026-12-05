@@ -25,6 +25,11 @@ const SYSTEM_CLICK_RADIUS: f32 = 24.0;
 const STAR_RADIUS: f32 = 9.0;
 const STAR_GLOW_RADIUS: f32 = 17.0;
 const COMBAT_TILE: f32 = 56.0;
+/// Sensorreichweite (normalisiert) bei Ankunft ohne Scout – knapp unter dem
+/// minimalen Systemabstand (0.17), damit nur das Zielsystem bekannt wird.
+const SENSOR_RADIUS_LOCAL: f32 = 0.14;
+/// Erhoehte Sensorreichweite, wenn die ankommende Flotte einen Scout traegt.
+const SENSOR_RADIUS_SCOUT: f32 = 0.32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Screen {
@@ -108,6 +113,8 @@ struct GameState {
     screen: Screen,
     tech: TechState,
     outcome: Option<GameOutcome>,
+    /// Bekanntheit der Systeme (Fog of War): Index = System-ID.
+    explored: Vec<bool>,
 }
 
 impl GameState {
@@ -152,6 +159,18 @@ impl GameState {
             ));
         }
 
+        // Initially bekannt: Startsystem + direkte Nachbarn.
+        let mut explored = vec![false; galaxy.systems.len()];
+        explored[player_start] = true;
+        for (a, b) in &galaxy.connections {
+            if *a == player_start {
+                explored[*b] = true;
+            }
+            if *b == player_start {
+                explored[*a] = true;
+            }
+        }
+
         GameState {
             galaxy,
             fleets: vec![player_fleet, ai_fleet],
@@ -169,7 +188,37 @@ impl GameState {
             screen: Screen::Galaxy,
             tech: TechState::default(),
             outcome: None,
+            explored,
         }
+    }
+
+    /// Ist das System fuer den Spieler bekannt?
+    fn is_explored(&self, sys_id: usize) -> bool {
+        self.explored.get(sys_id).copied().unwrap_or(false)
+    }
+
+    /// Beleuchtet alle Systeme innerhalb der (normalisierten) Reichweite.
+    fn reveal_around(&mut self, center: usize, radius: f32) {
+        for s in &self.galaxy.systems {
+            if self.galaxy.distance(center, s.id) <= radius {
+                self.explored[s.id] = true;
+            }
+        }
+    }
+
+    /// Sichtbarkeit einer Flotte: eigene immer, feindliche nur bei
+    /// bekanntem Standort (bzw. bekannter Route).
+    fn fleet_known(&self, fleet: &Fleet) -> bool {
+        if fleet.owner == Faction::Player {
+            return true;
+        }
+        if let Some(sid) = fleet.system_id {
+            return self.is_explored(sid);
+        }
+        if let Some(tid) = fleet.target_id {
+            return self.is_explored(fleet.origin_id) || self.is_explored(tid);
+        }
+        false
     }
 
     fn map_rect(&self) -> (f32, f32, f32, f32) {
@@ -366,6 +415,26 @@ impl GameState {
 
     /// Verarbeitet eine Flottenankunft. Gibt true zurück, wenn ein Kampf ausgelöst wurde.
     fn process_arrival(&mut self, fleet_id: u32, owner: Faction, target_id: usize) -> bool {
+        // Spieler-Sensoren: Ankunft beleuchtet das Zielsystem – Scouts mit
+        // erhoehter Sensorreichweite, andere nur lokal.
+        if owner == Faction::Player {
+            let has_scout = self
+                .fleets
+                .iter()
+                .find(|f| f.id == fleet_id)
+                .map(|f| {
+                    f.ships
+                        .iter()
+                        .any(|s| s.alive() && s.kind == ShipKind::Scout)
+                })
+                .unwrap_or(false);
+            let radius = if has_scout {
+                SENSOR_RADIUS_SCOUT
+            } else {
+                SENSOR_RADIUS_LOCAL
+            };
+            self.reveal_around(target_id, radius);
+        }
         let target_name = self.galaxy.systems[target_id].name.clone();
         let target_owner = self.galaxy.systems[target_id].owner;
         if target_owner == Some(owner) {
@@ -1224,6 +1293,18 @@ fn draw_galaxy(game: &GameState, mx: f32, my: f32) {
     // Systeme
     for system in &game.galaxy.systems {
         let (sx, sy) = game.system_pos(system);
+        if !game.is_explored(system.id) {
+            // Unbekanntes System: dunkler Punkt + Fragezeichen
+            draw_circle(sx, sy, 3.0, Color::new(0.40, 0.45, 0.55, 0.8));
+            draw_text(
+                "?",
+                sx - 3.5,
+                sy - 10.0,
+                13.0,
+                Color::new(0.45, 0.52, 0.62, 0.9),
+            );
+            continue;
+        }
         if let Some(owner) = system.owner {
             draw_circle_lines(sx, sy, STAR_GLOW_RADIUS + 5.0, 2.0, owner.color());
         } else {
@@ -1266,6 +1347,10 @@ fn draw_galaxy(game: &GameState, mx: f32, my: f32) {
 
     // Flotten
     for fleet in &game.fleets {
+        // Feindflotten nur an bekannten Standorten zeichnen.
+        if !game.fleet_known(fleet) {
+            continue;
+        }
         if let Some((nx, ny)) = fleet.normalized_pos(&game.galaxy.systems) {
             let (fx, fy) = game.fleet_pos(nx, ny);
             let color = fleet.owner.color();
@@ -1395,6 +1480,30 @@ fn draw_info_panel(game: &GameState, _mx: f32, _my: f32) {
     let Some(sys_id) = game.selected_system else {
         draw_text("Kein System ausgewählt", px + 14.0, TOP_BAR_H + 34.0, 14.0, Color::new(0.6, 0.7, 0.85, 1.0));
         draw_text("Klicke ein System auf der Karte", px + 14.0, TOP_BAR_H + 56.0, 12.0, Color::new(0.5, 0.6, 0.75, 1.0));
+        draw_log_panel(game, px, sh);
+        return;
+    };
+    if !game.is_explored(sys_id) {
+        draw_section_header(
+            px + 12.0,
+            TOP_BAR_H + 12.0,
+            RIGHT_PANEL_W - 24.0,
+            "Unbekanntes System",
+        );
+        draw_text(
+            "Die Sensoren haben dieses System nicht erreicht.",
+            px + 14.0,
+            TOP_BAR_H + 50.0,
+            12.0,
+            Color::new(0.6, 0.68, 0.80, 1.0),
+        );
+        draw_text(
+            "Scouts mit Sensorreichweite decken mehr auf.",
+            px + 14.0,
+            TOP_BAR_H + 68.0,
+            11.0,
+            Color::new(0.5, 0.58, 0.72, 1.0),
+        );
         draw_log_panel(game, px, sh);
         return;
     };
@@ -2011,6 +2120,131 @@ mod tests {
         assert_eq!(game.galaxy.systems[neutral].owner, None);
         assert!(!game.colonies.iter().any(|c| c.system_id == neutral));
         assert!(!game.fleets[0].in_transit());
+    }
+
+    /// Das am weitesten entfernte unbekannte System (deterministisch).
+    fn distant_unexplored(game: &GameState) -> usize {
+        let start = game.galaxy.player_start();
+        game.galaxy
+            .systems
+            .iter()
+            .filter(|s| !game.is_explored(s.id))
+            .map(|s| s.id)
+            .max_by(|&a, &b| {
+                game.galaxy
+                    .distance(a, start)
+                    .partial_cmp(&game.galaxy.distance(b, start))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .expect("es muss unbekannte Systeme geben")
+    }
+
+    fn explored_count(game: &GameState) -> usize {
+        game.explored.iter().filter(|&&e| e).count()
+    }
+
+    #[test]
+    fn initial_knowledge_covers_start_and_neighbors() {
+        let game = GameState::new();
+        let start = game.galaxy.player_start();
+        assert!(game.is_explored(start));
+        for (a, b) in &game.galaxy.connections {
+            if *a == start {
+                assert!(game.is_explored(*b), "Direkter Nachbar {} muss bekannt sein", b);
+            }
+            if *b == start {
+                assert!(game.is_explored(*a), "Direkter Nachbar {} muss bekannt sein", a);
+            }
+        }
+        assert!(
+            game.explored.iter().any(|&e| !e),
+            "mindestens ein System bleibt unbekannt"
+        );
+    }
+
+    #[test]
+    fn non_scout_arrival_reveals_only_target_system() {
+        let mut game = GameState::new();
+        let target = distant_unexplored(&game);
+        let before = explored_count(&game);
+        // Ohne Scout: Sensorreichweite liegt unter dem minimalen
+        // Systemabstand (0.17) -> nur das Zielsystem wird bekannt.
+        game.fleets[0]
+            .ships
+            .retain(|s| s.kind != ShipKind::Scout);
+        game.send_fleet(1, target, 0);
+        for f in &mut game.fleets {
+            if f.in_transit() {
+                f.turns_left = 1;
+            }
+        }
+        game.end_turn();
+        assert!(game.is_explored(target));
+        assert_eq!(explored_count(&game), before + 1);
+    }
+
+    #[test]
+    fn scout_arrival_reveals_wider_area() {
+        let mut game = GameState::new();
+        let target = distant_unexplored(&game);
+        let before = explored_count(&game);
+        // Startflotte traegt einen Scout -> Sensorreichweite 0.32.
+        game.send_fleet(1, target, 0);
+        for f in &mut game.fleets {
+            if f.in_transit() {
+                f.turns_left = 1;
+            }
+        }
+        game.end_turn();
+        assert!(game.is_explored(target));
+        let after = explored_count(&game);
+        assert!(after > before, "Ankunft muss mindestens das Zielsystem beleuchten");
+        // Wenn ein anderes System innerhalb der Scout-Reichweite liegt,
+        // muss es zusaetzlich aufgeschlossen sein.
+        let nearest_other = game
+            .galaxy
+            .systems
+            .iter()
+            .filter(|s| s.id != target)
+            .map(|s| game.galaxy.distance(target, s.id))
+            .fold(f32::MAX, f32::min);
+        if nearest_other <= SENSOR_RADIUS_SCOUT {
+            assert!(
+                after > before + 1,
+                "Scout muss weitere Systeme in {:.2} aufschliessen",
+                SENSOR_RADIUS_SCOUT
+            );
+        }
+    }
+
+    #[test]
+    fn reveal_around_with_large_radius_explores_everything() {
+        let mut game = GameState::new();
+        let a = game.galaxy.player_start();
+        game.reveal_around(a, 2.0);
+        assert!(game.explored.iter().all(|&e| e));
+    }
+
+    #[test]
+    fn ai_fleet_in_unexplored_system_is_hidden() {
+        let mut game = GameState::new();
+        let ai_start = game.galaxy.ai_start();
+        // KI-Start ist weit weg und anfangs unbekannt -> Flotte unsichtbar.
+        assert!(!game.is_explored(ai_start));
+        let hidden = game
+            .fleets
+            .iter()
+            .filter(|f| f.owner == Faction::Ai)
+            .all(|f| !game.fleet_known(f));
+        assert!(hidden);
+        // Nach dem Aufschliessen ist die KI-Flotte sichtbar.
+        game.reveal_around(ai_start, 0.5);
+        let visible = game
+            .fleets
+            .iter()
+            .filter(|f| f.owner == Faction::Ai)
+            .all(|f| game.fleet_known(f));
+        assert!(visible);
     }
 
     #[test]

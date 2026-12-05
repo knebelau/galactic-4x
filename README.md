@@ -48,6 +48,7 @@ Der Browser-Build nutzt macroquads offizielle Web-Verteilung: der Binary-WASM
 - KI-Ökonomie: Die KI hat eine eigene Kolonie + Credits-Pool und baut pro Runde Schiffe nach (Zerstörer bevorzugt, sonst Scouts), solange ihre Flotte unter 8 bzw. 12 Schiffe bleibt; Eroberung zerstört die gegnerische Kolonie im System
 - Technologiebaum (Top-Bar-Button): 3 Kategorien x 2 Stufen (Antrieb, Waffen, Industrie), RP-basiert
 - Flotten-Bewegung: Flotte anklicken -> System anklicken; Ankunft bei gegnerischem System löst Kampf aus
+- Fog of War: Unbekannte Systeme erscheinen als „?“; Startsystem + direkte Nachbarn sind anfangs bekannt. Ankünfte beleuchten das Zielsystem – Scouts mit erhoehter Sensorreichweite (0.32) statt lokal (0.14). Feindflotten werden nur an bekannten Standorten gezeichnet
 - Kolonisation: Ein Kolonieschiff in einem neutralen System lassen -> neue Kolonie (Schiff wird verbraucht); ohne Kolonieschiff bleibt das System frei
 - Taktikkampf: 12x8-Gitter, Initiative-Reihenfolge, Bewegung + Feuer pro Zug (Laser: Schilde absorbieren zuerst; Raketen: AOE + durchdringen Schilde), Sieg -> System erobern + Kolonie anlegen
 - KI-Zug: bewegt Flotten Richtung naechstes Spielersystem
