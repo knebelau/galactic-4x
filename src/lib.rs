@@ -1466,7 +1466,14 @@ fn ai_action(game: &mut GameState) {
             .copied()
             .min_by_key(|&t| game.combat.ships[t].hull + game.combat.ships[t].shields)
             .unwrap();
-        game.combat.fire_at(target, 0, WeaponKind::Laser);
+        // Taktik: Beschossene Ziele mit Schildern nimmt die KI mit
+        // Raketen (durchdringen Schilde + AOE), sonst Laser.
+        let weapon = if game.combat.ships[target].shields > 0 {
+            WeaponKind::Raketen
+        } else {
+            WeaponKind::Laser
+        };
+        game.combat.fire_at(target, 0, weapon);
         game.combat.end_turn();
         return;
     }
