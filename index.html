@@ -24,6 +24,8 @@
          vendoriert in dieser Datei). -->
     <script src="mq_js_bundle.js"></script>
     <script src="glue.js"></script>
-    <script>load("galactic-4x.wasm");</script>
+    <!-- Cache-Busting: build-web.sh setzt hier den WASM-Inhalts-Hash ein,
+         damit Browser nach jedem Deploy garantiert das neue WASM laden. -->
+    <script>load("galactic-4x.wasm?v=5d00137ff6eb");</script>
 </body>
 </html>
