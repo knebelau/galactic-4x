@@ -83,8 +83,8 @@ impl WeaponKind {
 
     pub fn description(self) -> &'static str {
         match self {
-            WeaponKind::Laser => "Einzelziel, voller Schaden",
-            WeaponKind::Raketen => "AOE: Ziel + Nachbarn (50%)",
+            WeaponKind::Laser => "Einzelziel, Schilde absorbieren",
+            WeaponKind::Raketen => "AOE + durchdringen Schilde (Hull)",
         }
     }
 }
@@ -301,6 +301,12 @@ impl CombatState {
         }
     }
 
+    /// Fuegt Schaden direkt der Huelle zu (Raketen ignorieren Schilde).
+    fn damage_hull(&mut self, target_idx: usize, dmg: i32) {
+        let target = &mut self.ships[target_idx];
+        target.hull = (target.hull - dmg).max(0);
+    }
+
     /// Feuert auf ein Ziel. Gibt Gesamtschaden zurück (0 bei ungültigem Ziel).
     /// Laser trifft nur das Ziel; Raketen treffen zusätzlich Gegner im 1-Feld-Umfeld.
     pub fn fire_at(
@@ -319,7 +325,12 @@ impl CombatState {
         let attack = self.ships[idx].attack();
         let dmg = (attack as f64 * weapons_mult).round() as i32;
 
-        self.apply_damage(target_idx, dmg);
+        // Laser: Schilde absorbieren zuerst. Raketen: durchdringen die
+        // Schilde und treffen direkt auf die Huelle (MoO2-Regel).
+        match weapon {
+            WeaponKind::Laser => self.apply_damage(target_idx, dmg),
+            WeaponKind::Raketen => self.damage_hull(target_idx, dmg),
+        }
         let mut total = dmg;
 
         // Raketen: Gegner in Manhattan-Distanz <= 1 um das Ziel bekommen 50%
@@ -339,7 +350,7 @@ impl CombatState {
                 .collect();
             for i in neighbors {
                 let dmg_n = (attack as f64 * weapons_mult * 0.5).round() as i32;
-                self.apply_damage(i, dmg_n);
+                self.damage_hull(i, dmg_n);
                 total += dmg_n;
             }
         }
@@ -475,6 +486,24 @@ mod tests {
         }
         assert!(cs.is_over());
         assert!(cs.result.is_some());
+    }
+
+    #[test]
+    fn rockets_bypass_shields() {
+        let mut cs = CombatState::new();
+        cs.ships = vec![
+            CombatShip::new(1, Faction::Player, ShipKind::Zerstoerer, 0, 4),
+            CombatShip::new(2, Faction::Ai, ShipKind::Zerstoerer, 3, 4),
+        ];
+        cs.active = true;
+        cs.turn_order = vec![0];
+        cs.current_idx = 0;
+        cs.round = 1;
+        let shields_before = cs.ships[1].shields;
+        cs.fire_at(1, 0, WeaponKind::Raketen);
+        // Schilde bleiben unangetastet, Hull sinkt direkt.
+        assert_eq!(cs.ships[1].shields, shields_before);
+        assert!(cs.ships[1].hull < cs.ships[1].max_hull);
     }
 
     #[test]

@@ -47,7 +47,7 @@ Der Browser-Build nutzt macroquads offizielle Web-Verteilung: der Binary-WASM
 - Kolonie-Panel: Bevölkerungsaufteilung (Nahrung/Industrie/Forschung) mit +/- Buttons, Bau-Warteschlange (Max. 5, Fortschrittsbalken), Einkommen (BC/RP)
 - Technologiebaum (Top-Bar-Button): 3 Kategorien x 2 Stufen (Antrieb, Waffen, Industrie), RP-basiert
 - Flotten-Bewegung: Flotte anklicken -> System anklicken; Ankunft bei gegnerischem System löst Kampf aus
-- Taktikkampf: 12x8-Gitter, Initiative-Reihenfolge, Bewegung + Feuer pro Zug, Schilde absorbieren zuerst, Sieg -> System erobern + Kolonie anlegen
+- Taktikkampf: 12x8-Gitter, Initiative-Reihenfolge, Bewegung + Feuer pro Zug (Laser: Schilde absorbieren zuerst; Raketen: AOE + durchdringen Schilde), Sieg -> System erobern + Kolonie anlegen
 - KI-Zug: bewegt Flotten Richtung naechstes Spielersystem
 - Sieg-/Niederlage-Bedingung: Sieg wenn alle KI-Systeme erobert, Niederlage wenn alle Spielersysteme verloren
 - Neustart: "Neues Spiel"-Button im Ergebnis-Screen oder Taste `R`

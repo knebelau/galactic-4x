@@ -264,13 +264,20 @@ impl GameState {
             }
         }
 
-        // 4. Ankünfte verarbeiten
+        // 4. Ankünfte verarbeiten. Löst eine Ankunft einen Kampf aus,
+        // werden weitere Ankünfte dieser Runde auf die nächste Runde
+        // verschoben (turns_left = 1) – so bleiben die Flotten nicht
+        // spurlos in der Schwebe hängen.
+        let mut combat_started = false;
         for (fleet_id, owner, target_id) in arrivals {
+            if combat_started {
+                if let Some(f) = self.fleets.iter_mut().find(|f| f.id == fleet_id) {
+                    f.turns_left = 1;
+                }
+                continue;
+            }
             if self.process_arrival(fleet_id, owner, target_id) {
-                self.turn += 1;
-                self.check_outcome();
-                self.trim_log();
-                return;
+                combat_started = true;
             }
         }
 
@@ -1822,6 +1829,53 @@ mod tests {
         }
         game.check_outcome();
         assert_eq!(game.outcome, Some(GameOutcome::Victory));
+    }
+
+    #[test]
+    fn second_arrival_is_deferred_when_combat_starts() {
+        let mut game = GameState::new();
+        let player_start = game.galaxy.player_start();
+        let ai_start = game.galaxy.ai_start();
+        // Zweite Spiel-Flotte anlegen und beide zum KI-System schicken.
+        let fid2 = game.next_fleet_id();
+        game.fleets.push(Fleet::docked(
+            fid2,
+            Faction::Player,
+            player_start,
+            vec![Ship::new(ShipKind::Scout)],
+        ));
+        game.send_fleet(1, ai_start, 0);
+        game.send_fleet(fid2, ai_start, 0);
+        // Transit sofort abschliessen: beide Flotten kommen diese Runde an.
+        for f in &mut game.fleets {
+            if f.id == 1 || f.id == fid2 {
+                f.turns_left = 1;
+            }
+        }
+        game.end_turn();
+        // Kampf muss ausgelöst worden sein.
+        assert_eq!(game.screen, Screen::Combat);
+        // Keine Flotte darf spurlos verschollen sein:
+        // entweder angedockt oder mit verschobener Ankunft (turns_left = 1).
+        for f in &game.fleets {
+            if f.owner == Faction::Player && (f.id == 1 || f.id == fid2) {
+                assert!(
+                    f.system_id.is_some() || (f.target_id.is_some() && f.turns_left == 1),
+                    "Flotte #{} haengt fest (system={:?}, target={:?}, left={})",
+                    f.id,
+                    f.system_id,
+                    f.target_id,
+                    f.turns_left
+                );
+            }
+        }
+        // Nach dem naechsten Rundenende sind beide Flotten wieder gelandet.
+        game.end_turn();
+        for f in &game.fleets {
+            if f.owner == Faction::Player && (f.id == 1 || f.id == fid2) {
+                assert!(f.system_id.is_some(), "Flotte #{} noch in der Schwebe", f.id);
+            }
+        }
     }
 
     #[test]
