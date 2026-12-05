@@ -155,6 +155,10 @@ struct GameState {
     credits: i64,
     /// Eigener Ressourcen-Pool der KI (spiegelt die Spieler-Oekonomie).
     ai_credits: i64,
+    /// Eigener RP-Pool der KI (KI forscht in Antrieb/Industrie).
+    ai_rp: i64,
+    /// Technologielevel der KI (eigenes Forschen, kein Cheaten).
+    ai_tech: TechState,
     rp: i64,
     log: Vec<String>,
     combat: CombatState,
@@ -271,6 +275,8 @@ impl GameState {
             turn: 1,
             credits: 150,
             ai_credits: 150,
+            ai_rp: 50,
+            ai_tech: TechState::default(),
             rp: 50,
             log,
             combat: CombatState::new(),
@@ -361,13 +367,15 @@ impl GameState {
         (credits, rp)
     }
 
-    /// Einkommen der KI-Kolonien (nur Credits; die KI forscht nicht).
-    fn ai_income(&self) -> i64 {
-        self.colonies
-            .iter()
-            .filter(|c| c.owner == Faction::Ai)
-            .map(|c| c.credits_per_turn(0))
-            .sum()
+    /// Einkommen der KI-Kolonien (Credits + RP; die KI forscht selbst).
+    fn ai_income(&self) -> (i64, i64) {
+        let mut credits = 0;
+        let mut rp = 0;
+        for colony in self.colonies.iter().filter(|c| c.owner == Faction::Ai) {
+            credits += colony.credits_per_turn(self.ai_tech.industrie);
+            rp += colony.rp_per_turn();
+        }
+        (credits, rp)
     }
 
     fn next_fleet_id(&self) -> u32 {
@@ -457,7 +465,9 @@ impl GameState {
         let (inc_c, inc_r) = self.total_income();
         self.credits += inc_c;
         self.rp += inc_r;
-        self.ai_credits += self.ai_income();
+        let (inc_c_ai, inc_r_ai) = self.ai_income();
+        self.ai_credits += inc_c_ai;
+        self.ai_rp += inc_r_ai;
 
         // 2. Kolonien verarbeiten (Wachstum + Bau-Warteschlange)
         self.process_colonies();
@@ -779,8 +789,9 @@ impl GameState {
     }
 
     fn ai_turn(&mut self) {
-        // Zuerst wirtschaften, dann Flotten bewegen.
+        // Zuerst wirtschaften und forschen, dann Flotten bewegen.
         self.ai_economy();
+        self.ai_research();
         let ai_fleets: Vec<u32> = self
             .fleets
             .iter()
@@ -835,8 +846,37 @@ impl GameState {
                     .unwrap_or(std::cmp::Ordering::Equal)
             });
             if let Some(target) = nearest {
-                self.send_fleet(fid, target, 0);
+                self.send_fleet(fid, target, self.ai_tech.antrieb);
             }
+        }
+    }
+
+    /// KI-Forschung: Prioritaet Antrieb, dann Industrie (je 1 Tech pro
+    /// Runde). RP werden aus dem KI-Pool abgebucht.
+    fn ai_research(&mut self) {
+        let order = [
+            TechId::AntriebStufe1,
+            TechId::AntriebStufe2,
+            TechId::IndustrieStufe1,
+            TechId::IndustrieStufe2,
+        ];
+        for id in order {
+            let category = id.category();
+            let current = self.ai_tech.level(category);
+            if current >= id.level() {
+                continue;
+            }
+            if current + 1 < id.level() {
+                // Voraussetzungen noch nicht erforscht: aufhoeren.
+                return;
+            }
+            if self.ai_rp < id.cost() {
+                return;
+            }
+            self.ai_rp -= id.cost();
+            self.ai_tech.set_level(category, current + 1);
+            self.log.push(format!("KI erforscht: {}", id.name()));
+            return;
         }
     }
 
@@ -1679,6 +1719,32 @@ fn draw_galaxy(game: &GameState, mx: f32, my: f32) {
             let (fx, fy) = game.fleet_pos(nx, ny);
             let color = fleet.owner.color();
             let rot = fleet_rotation(fleet, &game.galaxy.systems);
+            // Gestrichelte Route, waehrend die Flotte unterwegs ist.
+            if fleet.in_transit() {
+                if let (Some(o), Some(t)) = (
+                    game.galaxy.systems.get(fleet.origin_id),
+                    fleet.target_id.and_then(|tid| game.galaxy.systems.get(tid)),
+                ) {
+                    let (ox, oy) = game.system_pos(o);
+                    let (tx2, ty2) = game.system_pos(t);
+                    let dx = tx2 - ox;
+                    let dy = ty2 - oy;
+                    let len = (dx * dx + dy * dy).sqrt();
+                    let steps = ((len / 16.0) as i32).max(1);
+                    for k in (0..steps).step_by(2) {
+                        let f0 = k as f32 / steps as f32;
+                        let f1 = (k + 1) as f32 / steps as f32;
+                        draw_line(
+                            ox + dx * f0,
+                            oy + dy * f0,
+                            ox + dx * f1,
+                            oy + dy * f1,
+                            1.5,
+                            Color::new(color.r, color.g, color.b, 0.35),
+                        );
+                    }
+                }
+            }
             let pts = triangle_points(fx, fy, 9.0, rot);
             draw_triangle(pts[0], pts[1], pts[2], color);
             draw_triangle_lines(pts[0], pts[1], pts[2], 1.5, WHITE);
@@ -3186,16 +3252,31 @@ mod tests {
     }
 
     #[test]
+    fn ai_researches_drive_then_industry() {
+        let mut game = GameState::new();
+        game.ai_rp = 500;
+        game.ai_research();
+        assert_eq!(game.ai_tech.antrieb, 1);
+        assert_eq!(game.ai_tech.industrie, 0);
+        game.ai_research();
+        assert_eq!(game.ai_tech.antrieb, 2);
+        game.ai_research();
+        assert_eq!(game.ai_tech.industrie, 1);
+    }
+
+    #[test]
     fn ai_income_matches_ai_colonies_only() {
         let game = GameState::new();
-        let expected: i64 = game
+        let (expected_c, expected_r): (i64, i64) = game
             .colonies
             .iter()
             .filter(|c| c.owner == Faction::Ai)
-            .map(|c| c.credits_per_turn(0))
-            .sum();
-        assert_eq!(game.ai_income(), expected);
-        assert!(game.ai_income() > 0);
+            .map(|c| (c.credits_per_turn(0), c.rp_per_turn()))
+            .fold((0, 0), |(ac, ar), (c, r)| (ac + c, ar + r));
+        let (got_c, got_r) = game.ai_income();
+        assert_eq!(got_c, expected_c);
+        assert_eq!(got_r, expected_r);
+        assert!(got_c > 0);
         // Spieler-Einkommen zaehlt KI-Kolonien nicht.
         let player_credits = game.total_income().0;
         let only_player: i64 = game
