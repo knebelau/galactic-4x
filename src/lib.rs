@@ -2387,6 +2387,23 @@ fn draw_info_panel(game: &GameState, _mx: f32, _my: f32) {
 
 fn draw_log_panel(game: &GameState, px: f32, sh: f32) {
     let y = sh - 196.0;
+    // Fraktionen-Uebersicht direkt ueber dem Protokoll
+    let fy = y - 84.0;
+    draw_section_header(px + 12.0, fy, RIGHT_PANEL_W - 24.0, "FRAKTIONEN");
+    for (i, f) in [Faction::Player, Faction::Ai, Faction::Ai2].iter().enumerate() {
+        let sys = game.galaxy.systems.iter().filter(|s| s.owner == Some(*f)).count();
+        let colonies = game.colonies.iter().filter(|c| c.owner == *f).count();
+        let fleets = game.fleets.iter().filter(|fl| fl.owner == *f).count();
+        let ly = fy + 24.0 + i as f32 * 16.0;
+        draw_rectangle(px + 14.0, ly - 8.0, 8.0, 8.0, f.color());
+        draw_text(
+            &format!("{}: {} Sy. | {} Kol. | {} Fl.", f.label(), sys, colonies, fleets),
+            px + 28.0,
+            ly,
+            10.5,
+            TEXT,
+        );
+    }
     draw_section_header(px + 12.0, y, RIGHT_PANEL_W - 24.0, "PROTOKOLL");
     for (i, msg) in game.log.iter().rev().take(8).enumerate() {
         draw_text(
