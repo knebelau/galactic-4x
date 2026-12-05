@@ -206,7 +206,7 @@ impl CombatState {
         self.round = 1;
         self.rebuild_turn_order();
         self.current_idx = 0;
-        self.push_log("Kampf ausgelöst – Initiative!".to_string());
+        self.push_log("Kampf ausgeloest - Initiative!".to_string());
     }
 
     fn rebuild_turn_order(&mut self) {
@@ -402,7 +402,7 @@ impl CombatState {
         self.last_hit = Some((idx, target_idx, dmg));
         self.hit_pulse = 3;
         self.push_log(format!(
-            "{} trifft {} mit {} für {} Schaden (Hull: {}/{})",
+            "{} trifft {} mit {} fuer {} Schaden (Hull: {}/{})",
             self.ships[idx].kind.label(),
             self.ships[target_idx].kind.label(),
             weapon.label(),

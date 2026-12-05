@@ -455,10 +455,10 @@ impl GameState {
             .count();
         if player_systems == 0 {
             self.outcome = Some(GameOutcome::Defeat);
-            self.log.push("Niederlage – alle Systeme verloren!".to_string());
+            self.log.push("Niederlage - alle Systeme verloren!".to_string());
         } else if player_systems == total {
             self.outcome = Some(GameOutcome::Victory);
-            self.log.push("Sieg – die gesamte Galaxie gehoert dir!".to_string());
+            self.log.push("Sieg - die gesamte Galaxie gehoert dir!".to_string());
         }
         self.trim_log();
     }
@@ -723,7 +723,7 @@ impl GameState {
                 };
                 self.combat.activate(target_id, &a, &d, bonus);
                 self.screen = Screen::Combat;
-                self.log.push(format!("Kampf ausgelöst in {}", target_name));
+                self.log.push(format!("Kampf ausgeloest in {}", target_name));
                 return true;
             }
         }
@@ -758,7 +758,7 @@ impl GameState {
             .unwrap_or(false);
         if !has_colony_ship {
             self.log.push(format!(
-                "{} ist unbewohnt – ein Kolonieschiff wird benoetigt",
+                "{} ist unbewohnt - ein Kolonieschiff wird benoetigt",
                 target_name
             ));
             return;
@@ -977,7 +977,7 @@ impl GameState {
         }
         let target_name = self.galaxy.systems[target_id].name.clone();
         self.log.push(format!(
-            "Flotte #{} fährt nach {} ({} Runden)",
+            "Flotte #{} faehrt nach {} ({} Runden)",
             fleet_id, target_name, turns
         ));
         true
@@ -992,12 +992,12 @@ impl GameState {
             return false;
         }
         if current < level - 1 {
-            self.log.push("Vorausbedingung nicht erfüllt".to_string());
+            self.log.push("Vorausbedingung nicht erfuellt".to_string());
             return false;
         }
         let cost = id.cost();
         if self.rp < cost {
-            self.log.push("Nicht genügend RP".to_string());
+            self.log.push("Nicht genuegend RP".to_string());
             return false;
         }
         self.rp -= cost;
@@ -1359,7 +1359,7 @@ fn combat_click(game: &mut GameState, mx: f32, my: f32) {
     let sh = screen_height();
 
     if game.combat.is_over() {
-        let btn = Button::new(sw / 2.0 - 110.0, sh / 2.0 + 20.0, 220.0, 44.0, "Zurück zur Galaxie");
+        let btn = Button::new(sw / 2.0 - 110.0, sh / 2.0 + 20.0, 220.0, 44.0, "Zurueck zur Galaxie");
         if btn.contains(mx, my) {
             game.record(SaveCommand::CombatFinish);
             finish_combat(game);
@@ -2129,7 +2129,7 @@ fn draw_info_panel(game: &GameState, _mx: f32, _my: f32) {
     draw_panel(px, TOP_BAR_H, RIGHT_PANEL_W, sh - TOP_BAR_H);
 
     let Some(sys_id) = game.selected_system else {
-        draw_text("Kein System ausgewählt", px + 14.0, TOP_BAR_H + 34.0, 14.0, Color::new(0.6, 0.7, 0.85, 1.0));
+        draw_text("Kein System ausgewaehlt", px + 14.0, TOP_BAR_H + 34.0, 14.0, Color::new(0.6, 0.7, 0.85, 1.0));
         draw_text("Klicke ein System auf der Karte", px + 14.0, TOP_BAR_H + 56.0, 12.0, Color::new(0.5, 0.6, 0.75, 1.0));
         draw_log_panel(game, px, sh);
         return;
@@ -2168,7 +2168,7 @@ fn draw_info_panel(game: &GameState, _mx: f32, _my: f32) {
     draw_kv_row(
         px + 12.0,
         y,
-        "Eigentümer",
+        "Eigentuemer",
         system.owner.map(|o| o.label()).unwrap_or("Frei"),
     );
     y += 22.0;
@@ -2279,12 +2279,12 @@ fn draw_colony_panel(game: &GameState, mx: f32, my: f32) {
         layout.cx,
         y0,
         layout.cw,
-        &format!("Kolonie – {}", system.name),
+        &format!("Kolonie - {}", system.name),
     );
 
     // Bevölkerung
     draw_text(
-        &format!("Bevölkerung: {}", colony.population),
+        &format!("Bevoelkerung: {}", colony.population),
         layout.cx,
         y0 + 46.0,
         14.0,
@@ -2889,7 +2889,7 @@ fn draw_combat(game: &GameState, mx: f32, my: f32) {
                 Color::new(1.0, 0.4, 0.3, 1.0)
             },
         );
-        let btn = Button::new(sw / 2.0 - 110.0, sh / 2.0 + 20.0, 220.0, 44.0, "Zurück zur Galaxie");
+        let btn = Button::new(sw / 2.0 - 110.0, sh / 2.0 + 20.0, 220.0, 44.0, "Zurueck zur Galaxie");
         draw_button(&btn, (mx, my));
     }
 }
