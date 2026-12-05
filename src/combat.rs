@@ -284,6 +284,19 @@ impl CombatState {
         out
     }
 
+    /// Vorschau: Rohschaden, den das aktuelle Schiff mit der Waffenstufe
+    /// `weapons_level` auf das Ziel anrichtet (0 bei ungueltigem Ziel).
+    pub fn preview_damage(&self, target_idx: usize, weapons_level: u8) -> i32 {
+        let Some(idx) = self.current_ship_idx() else {
+            return 0;
+        };
+        if !self.targetable_ships().contains(&target_idx) {
+            return 0;
+        }
+        let mult = 1.0 + 0.25 * weapons_level as f64;
+        (self.ships[idx].attack() as f64 * mult).round() as i32
+    }
+
     /// Wendet Schaden an (Schilde zuerst, dann Hull).
     fn apply_damage(&mut self, target_idx: usize, dmg: i32) {
         let target = &mut self.ships[target_idx];
@@ -414,7 +427,7 @@ impl CombatState {
 
     pub fn push_log(&mut self, msg: String) {
         self.log.push(msg);
-        if self.log.len() > 20 {
+        if self.log.len() > 40 {
             self.log.remove(0);
         }
     }
@@ -486,6 +499,25 @@ mod tests {
         }
         assert!(cs.is_over());
         assert!(cs.result.is_some());
+    }
+
+    #[test]
+    fn preview_damage_scales_with_weapon_level() {
+        let mut cs = CombatState::new();
+        cs.ships = vec![
+            CombatShip::new(1, Faction::Player, ShipKind::Zerstoerer, 0, 4),
+            CombatShip::new(2, Faction::Ai, ShipKind::Scout, 3, 4),
+        ];
+        cs.active = true;
+        cs.turn_order = vec![0];
+        cs.current_idx = 0;
+        cs.round = 1;
+        let base = cs.preview_damage(1, 0);
+        assert!(base > 0);
+        // Waffenstufe 2 = +50% Schaden.
+        assert_eq!(cs.preview_damage(1, 2), (base as f64 * 1.5).round() as i32);
+        // Ungueltiges Ziel = 0.
+        assert_eq!(cs.preview_damage(0, 0), 0);
     }
 
     #[test]

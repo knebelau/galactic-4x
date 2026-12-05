@@ -292,8 +292,8 @@ impl GameState {
     }
 
     fn trim_log(&mut self) {
-        if self.log.len() > 12 {
-            self.log.drain(0..self.log.len() - 12);
+        if self.log.len() > 24 {
+            self.log.drain(0..self.log.len() - 24);
         }
     }
 
@@ -1591,9 +1591,9 @@ fn draw_info_panel(game: &GameState, _mx: f32, _my: f32) {
 }
 
 fn draw_log_panel(game: &GameState, px: f32, sh: f32) {
-    let y = sh - 150.0;
+    let y = sh - 196.0;
     draw_section_header(px + 12.0, y, RIGHT_PANEL_W - 24.0, "PROTOKOLL");
-    for (i, msg) in game.log.iter().rev().take(4).enumerate() {
+    for (i, msg) in game.log.iter().rev().take(8).enumerate() {
         draw_text(
             msg,
             px + 14.0,
@@ -1891,6 +1891,33 @@ fn draw_combat(game: &GameState, mx: f32, my: f32) {
         );
     }
 
+    // Schadensvorschau ueber dem schwebenden feindlichen Ziel
+    if !game.combat.is_over() && game.combat.current_is_player() {
+        if mx >= gx && mx < gx + grid_w && my >= gy && my < gy + grid_h {
+            let tx = ((mx - gx) / COMBAT_TILE) as u32;
+            let ty = ((my - gy) / COMBAT_TILE) as u32;
+            let hovered = game
+                .combat
+                .ships
+                .iter()
+                .position(|s| s.alive() && s.x == tx && s.y == ty);
+            if let Some(ti) = hovered {
+                if targetable.contains(&ti) {
+                    let dmg = game.combat.preview_damage(ti, game.tech.waffen);
+                    let x_px = gx + tx as f32 * COMBAT_TILE;
+                    let y_px = gy + ty as f32 * COMBAT_TILE;
+                    draw_text(
+                        &format!("-{}", dmg),
+                        x_px + COMBAT_TILE / 2.0 - 11.0,
+                        y_px - 4.0,
+                        14.0,
+                        Color::new(1.0, 0.55, 0.35, 1.0),
+                    );
+                }
+            }
+        }
+    }
+
     // Schiffe
     for (i, s) in game.combat.ships.iter().enumerate() {
         if !s.alive() {
@@ -1953,7 +1980,7 @@ fn draw_combat(game: &GameState, mx: f32, my: f32) {
     // Log
     let log_y = order_y + 28.0;
     draw_section_header(gx, log_y, grid_w, "KAMPF-PROTOKOLL");
-    for (i, msg) in game.combat.log.iter().rev().take(4).enumerate() {
+    for (i, msg) in game.combat.log.iter().rev().take(6).enumerate() {
         draw_text(
             msg,
             gx + 6.0,
