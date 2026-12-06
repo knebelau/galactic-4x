@@ -719,9 +719,57 @@ impl GameState {
             self.ai_turn(f);
         }
 
+        // 6. Zufalls-Ereignisse (MoO2-Feeling), deterministisch per SpielRNG.
+        self.random_event_step();
+
         self.turn += 1;
         self.check_outcome();
         self.trim_log();
+    }
+
+    /// Zufalls-Ereignisse: mit 40% Wahrscheinlichkeit wird pro Runde ein
+    /// Ereignis gewuerfelt (Piraten, Forschung, Handel, Asteroiden). Der
+    /// SpielRNG stellt die Determinismus-Anforderung fuer Replays sicher.
+    fn random_event_step(&mut self) {
+        if rng::random_range(0..100u32) >= 40 {
+            return;
+        }
+        match rng::random_range(0..4u8) {
+            0 => {
+                // Piratenueberfall: eine zufaellige Spielerkolonie verliert Credits.
+                let colonies: Vec<usize> = self
+                    .colonies
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, c)| c.owner == Faction::Player)
+                    .map(|(i, _)| i)
+                    .collect();
+                if colonies.is_empty() {
+                    return;
+                }
+                let idx = colonies[rng::random_range(0..colonies.len())];
+                let lost = 10.min(self.credits.max(0));
+                self.credits -= lost;
+                let sys = self.galaxy.systems[self.colonies[idx].system_id].name.clone();
+                self.log.push(format!(
+                    "Piraten ueberfallen {}: -{} BC",
+                    sys, lost
+                ));
+            }
+            1 => {
+                self.rp += 15;
+                self.log.push("Wissenschaftlicher Durchbruch: +15 RP".to_string());
+            }
+            2 => {
+                self.credits += 20;
+                self.log.push("Handelskarawane: +20 BC".to_string());
+            }
+            _ => {
+                self.credits += 10;
+                self.rp += 5;
+                self.log.push("Asteroidenabbau: +10 BC, +5 RP".to_string());
+            }
+        }
     }
 
     /// MoO2-Treue: Schiffe reparieren, waehrend sie an eigenen Systemen
@@ -4056,6 +4104,46 @@ mod tests {
         // Die erste KI darf unberuehrt bleiben.
         let other = game.colonies.iter().find(|c| c.owner == Faction::Ai).unwrap();
         assert!(other.queue.is_empty());
+    }
+
+    #[test]
+    fn random_events_fire_and_are_deterministic() {
+        // Zwei identisch gesedete Spiele, each in eigener RNG-Sequenz:
+        // gleiche Ereignis-Folge (Der globale RNG wird pro Spiel neu
+        // gesedet, hier der Reihe nach abspeichern und vergleichen).
+        fn run_sequence() -> Vec<(i64, i64)> {
+            let mut game = GameState::new_with_seed(42);
+            let mut seq = Vec::new();
+            for _ in 0..60 {
+                game.random_event_step();
+                seq.push((game.credits, game.rp));
+            }
+            seq
+        }
+        let seq_a = run_sequence();
+        let seq_b = run_sequence();
+        assert_eq!(seq_a, seq_b, "Ereignis-Folge ist nicht deterministisch");
+        let changed = seq_a
+            .windows(2)
+            .filter(|w| w[0] != w[1])
+            .count();
+        assert!(changed > 5, "Ereignisse feuern nie ({} von 59)", changed);
+        assert!(changed < 54, "Ereignisse feuern immer");
+    }
+
+    #[test]
+    fn random_events_pirate_raid_reduces_credits() {
+        let mut game = GameState::new_with_seed(7);
+        game.credits = 100;
+        // So lange wuerfeln, bis ein Piratenueberfall kommt (Ereignis 0).
+        let mut guard = 0;
+        while !game.log.iter().any(|l| l.starts_with("Piraten")) && guard < 200 {
+            game.log.clear();
+            game.random_event_step();
+            guard += 1;
+        }
+        assert!(game.log.iter().any(|l| l.starts_with("Piraten")));
+        assert!(game.credits < 100);
     }
 
     #[test]
