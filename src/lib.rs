@@ -860,7 +860,7 @@ impl GameState {
             let owner = self.colonies[i].owner;
             let colony = &mut self.colonies[i];
             // Bevoelkerungswachstum (Nahrung >= 2)
-            if colony.farming >= 2 && colony.population < 16 {
+            if colony.farming >= 2 && colony.population < colony.size.population_cap() {
                 colony.population += 1;
                 colony.farming += 1;
             }
@@ -4907,6 +4907,25 @@ mod tests {
         assert!(game.log.iter().any(|l| l.contains("Monster")));
         assert!(game.log.iter().any(|l| l.contains("heimgesucht")));
         assert!(game.colonies[idx].population < pop_before);
+    }
+
+    #[test]
+    fn population_cap_depends_on_planet_size() {
+        let mut game = GameState::new_with_seed(11);
+        let idx = game
+            .colonies
+            .iter()
+            .position(|c| c.owner == Faction::Player)
+            .unwrap();
+        // Grossplanet -> Limit 22; ueber das Limit hinaus waechst nichts.
+        game.colonies[idx].size = Size::Gross;
+        game.colonies[idx].farming = 5;
+        game.colonies[idx].population = 21;
+        game.colonies[idx].queue.clear();
+        for _ in 0..5 {
+            game.process_colonies();
+        }
+        assert_eq!(game.colonies[idx].population, 22);
     }
 }
 

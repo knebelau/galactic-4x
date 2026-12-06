@@ -85,6 +85,16 @@ impl Size {
             Size::Gross => 2,
         }
     }
+
+    /// MoO2-Treue: Die Planetengroesse bestimmt, wie viele Siedler
+    /// die Kolonie dauerhaft ernhren kann (Bevoelkerungslimit).
+    pub fn population_cap(self) -> i32 {
+        match self {
+            Size::Klein => 12,
+            Size::Mittel => 16,
+            Size::Gross => 22,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
