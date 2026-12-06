@@ -78,7 +78,7 @@ pub struct Galaxy {
 
 impl Galaxy {
     pub fn generate() -> Self {
-        let count = random_range(12..=15);
+        let count = random_range(16..=20);
         let mut systems: Vec<StarSystem> = Vec::new();
         let mut used_names = std::collections::HashSet::new();
 
@@ -165,9 +165,28 @@ impl Galaxy {
             .map(|s| s.id)
             .unwrap_or(player_start);
 
+        // Dritte KI-Fraktion: maximaler Abstand zu allen drei Startplaetzen.
+        let ai3_start = systems
+            .iter()
+            .filter(|s| {
+                s.id != player_start && s.id != ai_start && s.id != ai2_start
+            })
+            .max_by(|a, b| {
+                let da = distance_normalized(a, &systems[player_start])
+                    .min(distance_normalized(a, &systems[ai_start]))
+                    .min(distance_normalized(a, &systems[ai2_start]));
+                let db = distance_normalized(b, &systems[player_start])
+                    .min(distance_normalized(b, &systems[ai_start]))
+                    .min(distance_normalized(b, &systems[ai2_start]));
+                da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .map(|s| s.id)
+            .unwrap_or(player_start);
+
         systems[player_start].owner = Some(Faction::Player);
         systems[ai_start].owner = Some(Faction::Ai);
         systems[ai2_start].owner = Some(Faction::Ai2);
+        systems[ai3_start].owner = Some(Faction::Ai3);
 
         // Verbindungen: 2 naechste Nachbarn pro System, dedupliziert.
         let mut connection_set = std::collections::HashSet::new();
@@ -223,6 +242,14 @@ impl Galaxy {
             .map(|s| s.id)
             .unwrap_or(0)
     }
+
+    pub fn ai3_start(&self) -> usize {
+        self.systems
+            .iter()
+            .find(|s| s.owner == Some(Faction::Ai3))
+            .map(|s| s.id)
+            .unwrap_or(0)
+    }
 }
 
 #[cfg(test)]
@@ -232,7 +259,7 @@ mod tests {
     #[test]
     fn galaxy_generation_is_valid() {
         let g = Galaxy::generate();
-        assert!(g.systems.len() >= 12 && g.systems.len() <= 15);
+        assert!(g.systems.len() >= 16 && g.systems.len() <= 20);
         // eindeutige Namen
         let mut names: Vec<&str> = g.systems.iter().map(|s| s.name.as_str()).collect();
         names.sort();
@@ -248,10 +275,14 @@ mod tests {
         let ps = g.player_start();
         let ai = g.ai_start();
         let ai2 = g.ai2_start();
+        let ai3 = g.ai3_start();
         assert!(ps < g.systems.len() && ai < g.systems.len());
         assert_ne!(ps, ai);
         assert_ne!(ai, ai2);
         assert_ne!(ps, ai2);
+        assert_ne!(ai, ai3);
+        assert_ne!(ai2, ai3);
+        assert_ne!(ps, ai3);
         // Alle Nicht-Startsysteme sind neutral (owner: None)
         assert!(g.systems.iter().any(|s| s.owner.is_none()));
         assert_eq!(
@@ -259,7 +290,7 @@ mod tests {
                 .iter()
                 .filter(|s| s.owner.is_some())
                 .count(),
-            3
+            4
         );
         // Jedes System hat 1-3 Planeten
         for s in &g.systems {

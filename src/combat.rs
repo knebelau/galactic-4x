@@ -187,6 +187,7 @@ impl CombatState {
                 Faction::Player => Faction::Ai,
                 Faction::Ai => Faction::Ai2,
                 Faction::Ai2 => Faction::Ai,
+                Faction::Ai3 => Faction::Ai,
             };
         }
         self.ships.clear();

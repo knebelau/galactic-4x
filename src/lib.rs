@@ -34,6 +34,8 @@ const SENSOR_RADIUS_SCOUT: f32 = 0.32;
 #[cfg(not(target_arch = "wasm32"))]
 /// Dateiname des nativen Spielstands (F5/F9).
 const SAVE_FILE: &str = "savegame.g4x";
+/// Alle Fraktionen in Reihenfolge (Spieler zuerst).
+const ALL_FACTIONS: [Faction; 4] = [Faction::Player, Faction::Ai, Faction::Ai2, Faction::Ai3];
 /// Kosten des Nichtangriffspakts (Credits).
 const PACT_COST: i64 = 80;
 /// Kosten eines Handelsabkommens (Credits).
@@ -226,6 +228,7 @@ impl GameState {
         let player_start = galaxy.player_start();
         let ai_start = galaxy.ai_start();
         let ai2_start = galaxy.ai2_start();
+        let ai3_start = galaxy.ai3_start();
 
         let player_fleet = Fleet::docked(
             1,
@@ -253,12 +256,14 @@ impl GameState {
         let colony = Colony::new(&galaxy.systems[player_start], Faction::Player);
         let ai_colony = Colony::new(&galaxy.systems[ai_start], Faction::Ai);
         let ai2_colony = Colony::new(&galaxy.systems[ai2_start], Faction::Ai2);
+        let ai3_colony = Colony::new(&galaxy.systems[ai3_start], Faction::Ai3);
 
         let mut log = Vec::new();
         log.push("Neue Galaxie generiert.".to_string());
         log.push(format!("Spielerstarthafen: {}", galaxy.systems[player_start].name));
         log.push(format!("KI-Basis: {}", galaxy.systems[ai_start].name));
         log.push(format!("KI-2-Basis: {}", galaxy.systems[ai2_start].name));
+        log.push(format!("KI-3-Basis: {}", galaxy.systems[ai3_start].name));
 
         let mut background_stars = Vec::new();
         for _ in 0..160 {
@@ -309,11 +314,12 @@ impl GameState {
         };
         let ai_known = make_known(ai_start, &galaxy);
         let ai2_known = make_known(ai2_start, &galaxy);
+        let ai3_known = make_known(ai3_start, &galaxy);
 
         GameState {
             galaxy,
             fleets: vec![player_fleet, ai_fleet, ai2_fleet],
-            colonies: vec![colony, ai_colony, ai2_colony],
+            colonies: vec![colony, ai_colony, ai2_colony, ai3_colony],
             selected_system: None,
             selected_fleet: None,
             colony_open: false,
@@ -333,6 +339,14 @@ impl GameState {
                     rp: 50,
                     tech: TechState::default(),
                     known: ai2_known,
+                    pact_turns: 0,
+                    trade: false,
+                },
+                AiState {
+                    credits: 150,
+                    rp: 50,
+                    tech: TechState::default(),
+                    known: ai3_known,
                     pact_turns: 0,
                     trade: false,
                 },
@@ -370,6 +384,7 @@ impl GameState {
         match f {
             Faction::Ai => 0,
             Faction::Ai2 => 1,
+            Faction::Ai3 => 2,
             _ => 0,
         }
     }
@@ -441,10 +456,10 @@ impl GameState {
 
     /// Fraktion eines KI-Status-Index (0 = KI, 1 = KI 2).
     fn faction_of_ai(idx: usize) -> Faction {
-        if idx == 0 {
-            Faction::Ai
-        } else {
-            Faction::Ai2
+        match idx {
+            0 => Faction::Ai,
+            1 => Faction::Ai2,
+            _ => Faction::Ai3,
         }
     }
 
@@ -588,7 +603,7 @@ impl GameState {
 
     /// Serialisiert den Spielstand: Header + Seed + Befehle.
     fn to_save_string(&self) -> String {
-        let mut out = String::from("G4X11;");
+        let mut out = String::from("G4X12;");
         out.push_str(&self.seed.to_string());
         out.push(';');
         let cmds: Vec<String> = self.history.iter().map(|c| c.encode()).collect();
@@ -631,7 +646,7 @@ impl GameState {
         let (inc_c, inc_r) = self.total_income();
         self.credits += inc_c;
         self.rp += inc_r;
-        for f in [Faction::Ai, Faction::Ai2] {
+        for f in [Faction::Ai, Faction::Ai2, Faction::Ai3] {
             let idx = Self::ai_idx(f);
             let (inc_c, inc_r) = self.ai_income(f);
             self.ai_states[idx].credits += inc_c;
@@ -700,7 +715,7 @@ impl GameState {
         }
 
         // 5. KI-Zuege (Wirtschaft + Flottenbewegung), je Fraktion.
-        for f in [Faction::Ai, Faction::Ai2] {
+        for f in [Faction::Ai, Faction::Ai2, Faction::Ai3] {
             self.ai_turn(f);
         }
 
@@ -826,6 +841,7 @@ impl GameState {
             Faction::Player => &self.tech,
             Faction::Ai => &self.ai_states[0].tech,
             Faction::Ai2 => &self.ai_states[1].tech,
+            Faction::Ai3 => &self.ai_states[2].tech,
         }
     }
 
@@ -2058,6 +2074,12 @@ fn draw_galaxy(game: &GameState, mx: f32, my: f32) {
         .iter()
         .filter(|s| s.owner == Some(Faction::Ai2))
         .count();
+    let ai3_sys = game
+        .galaxy
+        .systems
+        .iter()
+        .filter(|s| s.owner == Some(Faction::Ai3))
+        .count();
     let stats: [(&str, String, Color); 5] = [
         ("RUNDE", game.turn.to_string(), TEXT),
         (
@@ -2077,7 +2099,7 @@ fn draw_galaxy(game: &GameState, mx: f32, my: f32) {
         ),
         (
             "FEINDE",
-            format!("KI {} / KI2 {}", ai_sys, ai2_sys),
+            format!("KI {} / KI2 {} / KI3 {}", ai_sys, ai2_sys, ai3_sys),
             Color::new(0.95, 0.55, 0.45, 1.0),
         ),
     ];
@@ -2623,8 +2645,8 @@ fn draw_diplomacy(game: &GameState, mx: f32, my: f32) {
     draw_button(&close, (mx, my));
 
     let (px, _, pw) = diplomacy_layout();
-    for (i, f) in [Faction::Ai, Faction::Ai2].iter().enumerate() {
-        let st = &game.ai_states[i];
+    for (i, st) in game.ai_states.iter().enumerate() {
+        let f = GameState::faction_of_ai(i);
         let y = diplomacy_row_y(i);
         draw_panel(px, y, pw, 124.0);
         // Fraktionsfarbe + Name
@@ -2681,7 +2703,7 @@ fn diplomacy_click(game: &mut GameState, mx: f32, my: f32) {
         return;
     }
     let (px, _, pw) = diplomacy_layout();
-    for i in 0..2 {
+    for i in 0..game.ai_states.len() {
         let y = diplomacy_row_y(i);
         if my < y || my > y + 124.0 || mx < px || mx > px + pw {
             continue;
@@ -2706,7 +2728,7 @@ fn draw_log_panel(game: &GameState, px: f32, sh: f32) {
     // Fraktionen-Uebersicht direkt ueber dem Protokoll
     let fy = y - 84.0;
     draw_section_header(px + 12.0, fy, RIGHT_PANEL_W - 24.0, "FRAKTIONEN");
-    for (i, f) in [Faction::Player, Faction::Ai, Faction::Ai2].iter().enumerate() {
+    for (i, f) in ALL_FACTIONS.iter().enumerate() {
         let sys = game.galaxy.systems.iter().filter(|s| s.owner == Some(*f)).count();
         let colonies = game.colonies.iter().filter(|c| c.owner == *f).count();
         let fleets = game.fleets.iter().filter(|fl| fl.owner == *f).count();
@@ -3612,7 +3634,7 @@ impl SaveCommand {
 /// Daten ungueltig sind.
 fn replay_save(data: &str) -> Option<GameState> {
     let mut parts = data.split(';');
-    if parts.next()? != "G4X11" {
+    if parts.next()? != "G4X12" {
         return None;
     }
     let seed: u64 = parts.next()?.parse().ok()?;
@@ -4032,6 +4054,19 @@ mod tests {
         assert_eq!(colony.queue.len(), 1);
         assert_eq!(colony.queue[0].item, BuildItem::Ship(ShipKind::Kolonieschiff));
         // Die erste KI darf unberuehrt bleiben.
+        let other = game.colonies.iter().find(|c| c.owner == Faction::Ai).unwrap();
+        assert!(other.queue.is_empty());
+    }
+
+    #[test]
+    fn ai3_economy_queues_colony_ship_when_missing() {
+        let mut game = GameState::new();
+        game.ai_states[2].credits = 150;
+        game.ai_economy(Faction::Ai3);
+        let colony = game.colonies.iter().find(|c| c.owner == Faction::Ai3).unwrap();
+        assert_eq!(colony.queue.len(), 1);
+        assert_eq!(colony.queue[0].item, BuildItem::Ship(ShipKind::Kolonieschiff));
+        // Andere Fraktionen bleiben unberuehrt.
         let other = game.colonies.iter().find(|c| c.owner == Faction::Ai).unwrap();
         assert!(other.queue.is_empty());
     }
@@ -4612,8 +4647,8 @@ mod tests {
     #[test]
     fn replay_rejects_garbage() {
         assert!(replay_save("nicht einmal ein Spielstand").is_none());
-        assert!(replay_save("G4X11;abc;").is_none());
-        assert!(replay_save("G4X11;123;X").is_none());
+        assert!(replay_save("G4X12;abc;").is_none());
+        assert!(replay_save("G4X12;123;X").is_none());
         // Altformate (G4X1..G4X4) werden bewusst abgelehnt: die Bau-Codes
         // und Kampf-Regeln haben sich geaendert.
         assert!(replay_save("G4X1;123;E").is_none());
@@ -4626,6 +4661,7 @@ mod tests {
         assert!(replay_save("G4X8;123;E").is_none());
         assert!(replay_save("G4X9;123;E").is_none());
         assert!(replay_save("G4X10;123;E").is_none());
+        assert!(replay_save("G4X11;123;E").is_none());
     }
 }
 
