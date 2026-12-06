@@ -41,7 +41,7 @@ Der Browser-Build nutzt macroquads offizielle Web-Verteilung: der Binary-WASM
 
 ## Spielstand
 
-- Galaxiekarte: 12–15 Systeme, Zufallsnamen, Sternfarben (Gelb/Rot/Blau/Weiss), 1–3 Planeten pro System (Biome, Groesse, Mineralienreichtum); Nicht-Startsysteme sind neutral (grauer Ring)
+- Galaxiekarte: 16–20 Systeme, Zufallsnamen, Sternfarben (Gelb/Rot/Blau/Weiss), 1–3 Planeten pro System (Biome, Groesse, Mineralienreichtum); Nicht-Startsysteme sind neutral (grauer Ring)
 - Hyperraum-Verbindungen (2 naechste Nachbarn pro System)
 - System-Klicks -> Detail-Panel; eigene Systeme oeffnen das Kolonie-Panel; Infopanel (Herrscher, Stern, Planeten) bei Auswahl
 - Kolonie-Panel: Bevoelkerungsaufteilung (Nahrung/Industrie/Forschung) mit +/- Buttons, Bau-Warteschlange (Max. 5, Fortschrittsbalken), Einkommen (BC/RP)
