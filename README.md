@@ -60,7 +60,7 @@ Der Browser-Build nutzt macroquads offizielle Web-Verteilung: der Binary-WASM
 - Sieg-/Niederlage-Bedingung: Sieg wenn der Spieler die gesamte Galaxie (inkl. neutraler Systeme) besitzt, Niederlage wenn alle Spielersysteme verloren
 - Neustart: "Neues Spiel"-Button im Ergebnis-Screen oder Taste `R`
 - Handelsrouten: +2 BC pro Sternbahnverbindung zu einem eigenen System (vernetzte Oekonomie)
-- Zufalls-Ereignisse (40% pro Runde): Piratenueberfall (-10 BC), wissenschaftlicher Durchbruch (+15 RP), Handelskarawane (+20 BC), Asteroidenabbau (+10 BC/+5 RP), Monster-Invasion (zerstoert Gebaeude/Bevoelkerung, abgewehrt durch Bodenbatterie oder Flotte im System)
+- Zufalls-Ereignisse (40% pro Runde): Piratenueberfall (-10 BC), wissenschaftlicher Durchbruch (+15 RP), Handelskarawane (+20 BC), Asteroidenabbau (+10 BC/+5 RP), Monster-Invasion (zerstoert Gebaeude/Bevoelkerung, abgewehrt durch Bodenbatterie oder Flotte im System); Ereignisse werden zusaetzlich als Banner angezeigt (Klick schliesst es)
 - Diplomatie (Top-Bar-Button oder `D`): Nichtangriffspakt (80 BC, 20 Runden - die KI greift dann keine Spielersysteme mehr an) und Handelsabkommen (120 BC, +15% Einkommen); die KI lehnt Pakte ab, wenn sie ueberlegen ist
 - Hotkeys: `E`/`Leertaste`/`Enter` = Runde beenden, `T` = Technologie, `D` = Diplomatie, `ESC` = Auswahlheben, `F5`/`F9` = Speichern/Laden (nativ)
 - UI: MoO2-inspiriertes Theme – Stahlblaue Bevel-Panels, goldene Akzente, erhoehte Knoepfe, Nebelfelder + funkelnde Sterne + Planeten-Lichtreflexe auf der Karte (alles prozedural, keine Assets)
