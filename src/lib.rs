@@ -2241,12 +2241,17 @@ fn draw_galaxy(game: &GameState, mx: f32, my: f32) {
         draw_line(tx, ty, tx, ty + tick * dy, 2.0, GOLD_DIM);
     }
 
-    // Verbindungen (zweischichtig: weicher Glow + klare Linie)
-    for (a, b) in &game.galaxy.connections {
+    // Verbindungen (zweischichtig: weicher Glow + klare Linie) mit
+    // wanderndem Lichtpuls - belebt die Sternbahnen wie in MoO2.
+    for (idx, (a, b)) in game.galaxy.connections.iter().enumerate() {
         let (ax, ay) = game.system_pos(&game.galaxy.systems[*a]);
         let (bx, by) = game.system_pos(&game.galaxy.systems[*b]);
         draw_line(ax, ay, bx, by, 3.5, Color::new(0.28, 0.40, 0.60, 0.10));
         draw_line(ax, ay, bx, by, 1.0, Color::new(0.36, 0.52, 0.75, 0.5));
+        let phase = ((get_time() * 0.22 + idx as f64 * 0.41) % 1.0) as f32;
+        let lpx = ax + (bx - ax) * phase;
+        let lpy = ay + (by - ay) * phase;
+        draw_circle(lpx, lpy, 2.0, Color::new(0.60, 0.80, 1.0, 0.45));
     }
 
     // Reichweitenkreise fuer die ausgewaehlte Flotte
@@ -2393,6 +2398,24 @@ fn draw_galaxy(game: &GameState, mx: f32, my: f32) {
                         );
                     }
                 }
+            }
+            // Antriebsgluehen: pulsierender Kreis hinter der Flotte.
+            if fleet.in_transit() {
+                let ex = fx - rot.cos() * 11.0;
+                let ey = fy - rot.sin() * 11.0;
+                let throb = (0.55 + 0.45 * (get_time() * 9.0).sin()) as f32;
+                draw_circle(
+                    ex,
+                    ey,
+                    4.5,
+                    Color::new(color.r, color.g, color.b, 0.30 * throb),
+                );
+                draw_circle(
+                    ex,
+                    ey,
+                    2.2,
+                    Color::new(1.0, 1.0, 1.0, 0.35 * throb),
+                );
             }
             let pts = triangle_points(fx, fy, 9.0, rot);
             draw_triangle(pts[0], pts[1], pts[2], color);
