@@ -398,6 +398,7 @@ pub enum BuildingKind {
     Sensorarray,
     Bodenbatterie,
     Handelszentrum,
+    Geheimdienst,
 }
 
 impl BuildingKind {
@@ -408,6 +409,7 @@ impl BuildingKind {
             BuildingKind::Sensorarray => "Sensorarray",
             BuildingKind::Bodenbatterie => "Bodenbatterie",
             BuildingKind::Handelszentrum => "Handelszentrum",
+            BuildingKind::Geheimdienst => "Geheimdienst",
         }
     }
 
@@ -418,6 +420,7 @@ impl BuildingKind {
             BuildingKind::Sensorarray => "Beleuchtet das Systemgebiet beim Fertigstellen",
             BuildingKind::Bodenbatterie => "+15 Schilde fuer die Verteidigung im Kampf",
             BuildingKind::Handelszentrum => "+8 Credits pro Runde",
+            BuildingKind::Geheimdienst => "Deckt pro Runde ein unbekanntes System auf",
         }
     }
 
@@ -428,6 +431,7 @@ impl BuildingKind {
             BuildingKind::Sensorarray => 60,
             BuildingKind::Bodenbatterie => 90,
             BuildingKind::Handelszentrum => 110,
+            BuildingKind::Geheimdienst => 100,
         }
     }
 
@@ -438,6 +442,7 @@ impl BuildingKind {
             BuildingKind::Sensorarray => 2,
             BuildingKind::Bodenbatterie => 3,
             BuildingKind::Handelszentrum => 2,
+            BuildingKind::Geheimdienst => 2,
         }
     }
 }

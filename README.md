@@ -45,7 +45,7 @@ Der Browser-Build nutzt macroquads offizielle Web-Verteilung: der Binary-WASM
 - Hyperraum-Verbindungen (2 naechste Nachbarn pro System)
 - System-Klicks -> Detail-Panel; eigene Systeme oeffnen das Kolonie-Panel; Infopanel (Herrscher, Stern, Planeten) bei Auswahl
 - Kolonie-Panel: Bevoelkerungsaufteilung (Nahrung/Industrie/Forschung) mit +/- Buttons, Bau-Warteschlange (Max. 5, Fortschrittsbalken), Einkommen (BC/RP)
-- Planeten-Verbesserungen: Automatische Fabrik, Forschungslabor, Sensorarray (beleeuchtet das Systemgebiet), Bodenbatterie (+15 Schilde fuer die Verteidigung im Kampf), Handelszentrum (+8 BC/Runde); jedes Gebaeude nur einmal gebaut
+- Planeten-Verbesserungen: Automatische Fabrik, Forschungslabor, Sensorarray (beleeuchtet das Systemgebiet), Bodenbatterie (+15 Schilde fuer die Verteidigung im Kampf), Handelszentrum (+8 BC/Runde), Geheimdienst (deckt pro Runde ein unbekanntes System auf); jedes Gebaeude nur einmal gebaut
 - Planeten-Spezialisierung: Biome (Terranisch/Ozean/Wueste/Vulkanisch), Reichtum (+15/30% Credits) und Groesse (+1/+3 BC) des Heimatplaneten wirken auf das Einkommen
 - Bevoelkerungswachstum: Kolonien wachsen, wenn Nahrung >= 2 (Limit 16)
 - Zwei KI-Fraktionen (KI + KI 2, eigene Farbe): Jede hat Kolonie, Credits-/RP-Pool und Sensorwissen; baut Schiffe/Gebaeude nach (Kolonieschiff, Schlachtschiff, Handelszentrum, Bodenbatterie, Kreuzer, Bomber, Zerstoerer, Jaeger, Scout) und forscht selbst (Antrieb, Industrie); die Fraktionen kaempfen auch gegeneinander (KI-vs-KI-Kampf wird automatisch abgewickelt); Eroberung zerstoert die gegnerische Kolonie im System

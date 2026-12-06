@@ -650,6 +650,9 @@ impl GameState {
         // 2b. Schiffe reparieren, wenn sie an eigenen Systemen docken.
         self.repair_docked_fleets();
 
+        // 2c. Geheimdienst deckt ein unbekanntes System auf.
+        self.espionage_step();
+
         // 3. Flotten bewegen
         let mut arrivals: Vec<(u32, Faction, usize)> = Vec::new();
         for fleet in &mut self.fleets {
@@ -793,6 +796,30 @@ impl GameState {
     }
 
     /// Verarbeitet eine Flottenankunft. Gibt true zurück, wenn ein Kampf ausgelöst wurde.
+    /// Geheimdienst: Je Kolonie mit Geheimdienst wird pro Runde ein
+    /// unbekanntes System aufgedeckt (deterministisch via SpielRNG).
+    fn espionage_step(&mut self) {
+        let has_spy = self
+            .colonies
+            .iter()
+            .any(|c| c.owner == Faction::Player && c.has_building(BuildingKind::Geheimdienst));
+        if !has_spy {
+            return;
+        }
+        let unknown: Vec<usize> = (0..self.galaxy.systems.len())
+            .filter(|i| !self.is_explored(*i))
+            .collect();
+        if unknown.is_empty() {
+            return;
+        }
+        let pick = unknown[rng::random_range(0..unknown.len())];
+        self.explored[pick] = true;
+        let name = self.galaxy.systems[pick].name.clone();
+        self.log
+            .push(format!("Geheimdienst: System {} aufgedeckt", name));
+        self.trim_log();
+    }
+
     /// Technologie-Zustand einer Fraktion (Spieler oder KI).
     fn tech_state(&self, faction: Faction) -> &TechState {
         match faction {
@@ -1300,6 +1327,7 @@ fn colony_panel_layout(game: &GameState) -> Option<ColonyPanelLayout> {
         BuildItem::Building(BuildingKind::Sensorarray),
         BuildItem::Building(BuildingKind::Bodenbatterie),
         BuildItem::Building(BuildingKind::Handelszentrum),
+        BuildItem::Building(BuildingKind::Geheimdienst),
         BuildItem::Ship(ShipKind::Scout),
         BuildItem::Ship(ShipKind::Kolonieschiff),
         BuildItem::Ship(ShipKind::Zerstoerer),
@@ -3469,6 +3497,7 @@ impl SaveCommand {
                     BuildItem::Building(BuildingKind::Sensorarray) => 7,
                     BuildItem::Building(BuildingKind::Bodenbatterie) => 8,
                     BuildItem::Building(BuildingKind::Handelszentrum) => 9,
+                    BuildItem::Building(BuildingKind::Geheimdienst) => 12,
                     BuildItem::Ship(kind) => ship_kind_code(*kind),
                 };
                 format!("B{}:{}", colony, code)
@@ -3522,6 +3551,7 @@ impl SaveCommand {
                     7 => BuildItem::Building(BuildingKind::Sensorarray),
                     8 => BuildItem::Building(BuildingKind::Bodenbatterie),
                     9 => BuildItem::Building(BuildingKind::Handelszentrum),
+                    12 => BuildItem::Building(BuildingKind::Geheimdienst),
                     c => BuildItem::Ship(ship_kind_from_code(c as u8)?),
                 };
                 Some(SaveCommand::QueueBuild { colony: colony as usize, item })
@@ -4447,12 +4477,32 @@ mod tests {
             SaveCommand::CombatFinish,
             SaveCommand::CancelQueue { colony: 1, index: 0 },
             SaveCommand::Diplomacy { ai: 0, kind: 1 },
+            SaveCommand::QueueBuild {
+                colony: 0,
+                item: BuildItem::Building(BuildingKind::Geheimdienst),
+            },
         ];
         for cmd in &cmds {
             assert_eq!(&SaveCommand::decode(&cmd.encode()).unwrap(), cmd);
         }
         assert!(SaveCommand::decode("X").is_none());
         assert!(SaveCommand::decode("M1").is_none());
+    }
+
+    #[test]
+    fn geheimdienst_reveals_unknown_system() {
+        let mut game = GameState::new_with_seed(42);
+        let idx = game
+            .colonies
+            .iter()
+            .position(|c| c.owner == Faction::Player)
+            .unwrap();
+        game.colonies[idx].buildings.push(BuildingKind::Geheimdienst);
+        let before = game.explored.iter().filter(|&&e| e).count();
+        game.end_turn();
+        let after = game.explored.iter().filter(|&&e| e).count();
+        assert!(after > before, "Geheimdienst deckt nichts auf");
+        assert!(game.log.iter().any(|l| l.contains("aufgedeckt")));
     }
 
     #[test]
