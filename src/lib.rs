@@ -628,7 +628,7 @@ impl GameState {
 
     /// Serialisiert den Spielstand: Header + Seed + Befehle.
     fn to_save_string(&self) -> String {
-        let mut out = String::from("G4X12;");
+        let mut out = String::from("G4X13;");
         out.push_str(&self.seed.to_string());
         out.push(';');
         let cmds: Vec<String> = self.history.iter().map(|c| c.encode()).collect();
@@ -759,7 +759,7 @@ impl GameState {
         if rng::random_range(0..100u32) >= 40 {
             return;
         }
-        match rng::random_range(0..4u8) {
+        match rng::random_range(0..5u8) {
             0 => {
                 // Piratenueberfall: eine zufaellige Spielerkolonie verliert Credits.
                 let colonies: Vec<usize> = self
@@ -789,10 +789,50 @@ impl GameState {
                 self.credits += 20;
                 self.log.push("Handelskarawane: +20 BC".to_string());
             }
-            _ => {
+            3 => {
                 self.credits += 10;
                 self.rp += 5;
                 self.log.push("Asteroidenabbau: +10 BC, +5 RP".to_string());
+            }
+            _ => {
+                // Monster-Invasion (MoO2): eine zufaellige Spielerkolonie
+                // wird heimgesucht. Bodenbatterie oder eine freundliche
+                // Flotte im System wehren den Angriff ab.
+                let colonies: Vec<usize> = self
+                    .colonies
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, c)| c.owner == Faction::Player)
+                    .map(|(i, _)| i)
+                    .collect();
+                if colonies.is_empty() {
+                    return;
+                }
+                let idx = colonies[rng::random_range(0..colonies.len())];
+                let sys_id = self.colonies[idx].system_id;
+                let sys = self.galaxy.systems[sys_id].name.clone();
+                let defended = self.colonies[idx].has_building(BuildingKind::Bodenbatterie)
+                    || self
+                        .fleets
+                        .iter()
+                        .any(|f| f.owner == Faction::Player && f.system_id == Some(sys_id));
+                if defended {
+                    self.log
+                        .push(format!("Monster-Invasion an {} abgewehrt!", sys));
+                } else {
+                    self.colonies[idx].population = (self.colonies[idx].population - 2).max(1);
+                    let loss = if self.colonies[idx].buildings.is_empty() {
+                        "-2 Bev.".to_string()
+                    } else {
+                        let pos = rng::random_range(0..self.colonies[idx].buildings.len());
+                        let destroyed = self.colonies[idx].buildings.remove(pos);
+                        format!("-2 Bev., {} zerstoert", destroyed.label())
+                    };
+                    self.log.push(format!(
+                        "Monster haben {} heimgesucht! ({})",
+                        sys, loss
+                    ));
+                }
             }
         }
     }
@@ -3707,7 +3747,7 @@ impl SaveCommand {
 /// Daten ungueltig sind.
 fn replay_save(data: &str) -> Option<GameState> {
     let mut parts = data.split(';');
-    if parts.next()? != "G4X12" {
+    if parts.next()? != "G4X13" {
         return None;
     }
     let seed: u64 = parts.next()?.parse().ok()?;
@@ -4783,8 +4823,8 @@ mod tests {
     #[test]
     fn replay_rejects_garbage() {
         assert!(replay_save("nicht einmal ein Spielstand").is_none());
-        assert!(replay_save("G4X12;abc;").is_none());
-        assert!(replay_save("G4X12;123;X").is_none());
+        assert!(replay_save("G4X13;abc;").is_none());
+        assert!(replay_save("G4X13;123;X").is_none());
         // Altformate (G4X1..G4X4) werden bewusst abgelehnt: die Bau-Codes
         // und Kampf-Regeln haben sich geaendert.
         assert!(replay_save("G4X1;123;E").is_none());
@@ -4798,6 +4838,52 @@ mod tests {
         assert!(replay_save("G4X9;123;E").is_none());
         assert!(replay_save("G4X10;123;E").is_none());
         assert!(replay_save("G4X11;123;E").is_none());
+        assert!(replay_save("G4X12;123;E").is_none());
+    }
+
+    #[test]
+    fn monster_invasion_repelled_by_battery() {
+        let mut game = GameState::new_with_seed(11);
+        let idx = game
+            .colonies
+            .iter()
+            .position(|c| c.owner == Faction::Player)
+            .unwrap();
+        game.colonies[idx].buildings.push(BuildingKind::Bodenbatterie);
+        let pop_before = game.colonies[idx].population;
+        let mut guard = 0;
+        while !game.log.iter().any(|l| l.contains("Monster")) && guard < 300 {
+            game.log.clear();
+            game.random_event_step();
+            guard += 1;
+        }
+        assert!(game.log.iter().any(|l| l.contains("Monster")));
+        assert!(game.log.iter().any(|l| l.contains("abgewehrt")));
+        assert_eq!(game.colonies[idx].population, pop_before);
+        assert!(game.colonies[idx].has_building(BuildingKind::Bodenbatterie));
+    }
+
+    #[test]
+    fn monster_invasion_raid_destroys_colony() {
+        let mut game = GameState::new_with_seed(11);
+        let idx = game
+            .colonies
+            .iter()
+            .position(|c| c.owner == Faction::Player)
+            .unwrap();
+        // Verteidigung entfernen: keine Flotte im System, keine Batterie.
+        game.fleets.retain(|f| f.owner != Faction::Player);
+        game.colonies[idx].buildings.clear();
+        let pop_before = game.colonies[idx].population;
+        let mut guard = 0;
+        while !game.log.iter().any(|l| l.contains("Monster")) && guard < 300 {
+            game.log.clear();
+            game.random_event_step();
+            guard += 1;
+        }
+        assert!(game.log.iter().any(|l| l.contains("Monster")));
+        assert!(game.log.iter().any(|l| l.contains("heimgesucht")));
+        assert!(game.colonies[idx].population < pop_before);
     }
 }
 
