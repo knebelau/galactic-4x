@@ -59,7 +59,8 @@ Der Browser-Build nutzt macroquads offizielle Web-Verteilung: der Binary-WASM
 - KI-Zug: Flotten mit Kolonieschiff kolonisieren das naechste neutrale System; andere Flotten greifen das naechste *bekannte* Spielersystem an
 - Sieg-/Niederlage-Bedingung: Sieg wenn der Spieler die gesamte Galaxie (inkl. neutraler Systeme) besitzt, Niederlage wenn alle Spielersysteme verloren
 - Neustart: "Neues Spiel"-Button im Ergebnis-Screen oder Taste `R`
-- Hotkeys: `E`/`Leertaste`/`Enter` = Runde beenden, `T` = Technologie, `ESC` = Auswahlheben, `F5`/`F9` = Speichern/Laden (nativ)
+- Diplomatie (Top-Bar-Button oder `D`): Nichtangriffspakt (80 BC, 20 Runden - die KI greigt dann keine Spielersysteme mehr an) und Handelsabkommen (120 BC, +15% Einkommen); die KI lehnt Pakte ab, wenn sie ueberlegen ist
+- Hotkeys: `E`/`Leertaste`/`Enter` = Runde beenden, `T` = Technologie, `D` = Diplomatie, `ESC` = Auswahlheben, `F5`/`F9` = Speichern/Laden (nativ)
 - UI: MoO2-inspiriertes Theme – Stahlblaue Bevel-Panels, goldene Akzente, erhoehte Knoepfe, Nebelfelder + funkelnde Sterne + Planeten-Lichtreflexe auf der Karte (alles prozedural, keine Assets)
 
 ## Tests

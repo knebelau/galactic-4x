@@ -34,12 +34,19 @@ const SENSOR_RADIUS_SCOUT: f32 = 0.32;
 #[cfg(not(target_arch = "wasm32"))]
 /// Dateiname des nativen Spielstands (F5/F9).
 const SAVE_FILE: &str = "savegame.g4x";
+/// Kosten des Nichtangriffspakts (Credits).
+const PACT_COST: i64 = 80;
+/// Kosten eines Handelsabkommens (Credits).
+const TRADE_COST: i64 = 120;
+/// Laufzeit eines Nichtangriffspakts (Runden).
+const PACT_TURNS: u32 = 20;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Screen {
     Galaxy,
     TechTree,
     Combat,
+    Diplomacy,
 }
 
 /// Endzustand des Spiels.
@@ -103,7 +110,7 @@ pub async fn run() {
         }
         if is_key_pressed(KeyCode::Escape) {
             match game.screen {
-                Screen::TechTree => game.screen = Screen::Galaxy,
+                Screen::TechTree | Screen::Diplomacy => game.screen = Screen::Galaxy,
                 Screen::Combat => {}
                 Screen::Galaxy => {
                     game.selected_fleet = None;
@@ -127,6 +134,9 @@ pub async fn run() {
         }
         if galaxy_idle && is_key_pressed(KeyCode::T) {
             game.screen = Screen::TechTree;
+        }
+        if galaxy_idle && is_key_pressed(KeyCode::D) {
+            game.screen = Screen::Diplomacy;
         }
 
         // KI handelt sofort, solange die aktuelle Schiff-Position KI ist.
@@ -166,6 +176,10 @@ struct AiState {
     tech: TechState,
     /// Bekanntheit der Systeme aus Sicht dieser Fraktion.
     known: Vec<bool>,
+    /// Reste eines Nichtangriffspakts mit dem Spieler (0 = kein Pakt).
+    pact_turns: u32,
+    /// Handelsabkommen mit dem Spieler (+15% Einkommen).
+    trade: bool,
 }
 
 struct GameState {
@@ -311,12 +325,16 @@ impl GameState {
                     rp: 50,
                     tech: TechState::default(),
                     known: ai_known,
+                    pact_turns: 0,
+                    trade: false,
                 },
                 AiState {
                     credits: 150,
                     rp: 50,
                     tech: TechState::default(),
                     known: ai2_known,
+                    pact_turns: 0,
+                    trade: false,
                 },
             ],
             rp: 50,
@@ -415,7 +433,85 @@ impl GameState {
             credits += colony.credits_per_turn(self.tech.industrie);
             rp += colony.rp_per_turn();
         }
+        // Handelsabkommen: +15% Einkommen pro aktivem Abkommen.
+        let trades = self.ai_states.iter().filter(|st| st.trade).count() as i64;
+        credits = credits * (100 + 15 * trades) / 100;
         (credits, rp)
+    }
+
+    /// Fraktion eines KI-Status-Index (0 = KI, 1 = KI 2).
+    fn faction_of_ai(idx: usize) -> Faction {
+        if idx == 0 {
+            Faction::Ai
+        } else {
+            Faction::Ai2
+        }
+    }
+
+    /// Diplomatie-Angebot pruefen und (falls angenommen) abschliessen.
+    /// kind: 0 = Nichtangriffspakt, 1 = Handelsabkommen.
+    fn try_diplomacy(&mut self, ai: usize, kind: u8) -> bool {
+        let Some(state) = self.ai_states.get(ai) else {
+            return false;
+        };
+        let faction = Self::faction_of_ai(ai);
+        let cost = if kind == 0 { PACT_COST } else { TRADE_COST };
+        if state.trade && kind == 1 {
+            self.log.push("Handelsabkommen bereits aktiv".to_string());
+            return false;
+        }
+        if kind == 0 && state.pact_turns > 0 {
+            self.log.push("Nichtangriffspakt bereits aktiv".to_string());
+            return false;
+        }
+        if self.credits < cost {
+            self.log.push("Nicht genuegend Credits".to_string());
+            return false;
+        }
+        // Annahmeregel (deterministisch): Der Ki ueberlaesst sie sich,
+        // wenn sie nicht ueberlegen ist (max. 2 Schiffe mehr als der
+        // Spieler). Handelsabkommen schliessen beide immer ab.
+        if kind == 0 {
+            let ai_fleets = self
+                .fleets
+                .iter()
+                .filter(|f| f.owner == faction)
+                .map(|f| f.ship_count())
+                .sum::<usize>();
+            let player_fleets = self
+                .fleets
+                .iter()
+                .filter(|f| f.owner == Faction::Player)
+                .map(|f| f.ship_count())
+                .sum::<usize>();
+            if ai_fleets > player_fleets + 2 {
+                self.log.push(format!("{} lehnt den Pakt ab", faction.label()));
+                return false;
+            }
+        }
+        self.credits -= cost;
+        match kind {
+            0 => self.ai_states[ai].pact_turns = PACT_TURNS,
+            _ => self.ai_states[ai].trade = true,
+        }
+        self.log.push(if kind == 0 {
+            format!(
+                "{} nimmt den Nichtangriffspakt an ({} Runden)",
+                faction.label(),
+                PACT_TURNS
+            )
+        } else {
+            format!("{} schliesst ein Handelsabkommen", faction.label())
+        });
+        self.trim_log();
+        true
+    }
+
+    /// Diplomatie-Aktion inkl. Save-Logik.
+    fn do_diplomacy(&mut self, ai: usize, kind: u8) {
+        if self.try_diplomacy(ai, kind) {
+            self.record(SaveCommand::Diplomacy { ai: ai as u8, kind });
+        }
     }
 
     /// Einkommen der Kolonien einer KI-Fraktion (Credits + RP; die KI
@@ -540,6 +636,12 @@ impl GameState {
             let (inc_c, inc_r) = self.ai_income(f);
             self.ai_states[idx].credits += inc_c;
             self.ai_states[idx].rp += inc_r;
+        }
+        // Nichtangriffspakte laufen aus.
+        for st in self.ai_states.iter_mut() {
+            if st.pact_turns > 0 {
+                st.pact_turns -= 1;
+            }
         }
 
         // 2. Kolonien verarbeiten (Wachstum + Bau-Warteschlange)
@@ -1025,6 +1127,9 @@ impl GameState {
                         s.owner.is_some()
                             && s.owner != Some(faction)
                             && self.ai_states[idx].known[s.id]
+                            // Nichtangriffspakt: Spielersysteme sind tabu.
+                            && !(self.ai_states[idx].pact_turns > 0
+                                && s.owner == Some(Faction::Player))
                     })
                     .map(|s| s.id)
                     .collect()
@@ -1277,6 +1382,10 @@ fn handle_click(game: &mut GameState, mx: f32, my: f32) {
             combat_click(game, mx, my);
             return;
         }
+        Screen::Diplomacy => {
+            diplomacy_click(game, mx, my);
+            return;
+        }
         Screen::Galaxy => {}
     }
 
@@ -1286,6 +1395,12 @@ fn handle_click(game: &mut GameState, mx: f32, my: f32) {
     let tech_btn = Button::new(sw - 160.0, 7.0, 150.0, 32.0, "Technologie");
     if tech_btn.contains(mx, my) {
         game.screen = Screen::TechTree;
+        return;
+    }
+    // Top-Bar-Button: Diplomatie
+    let diplo_btn = Button::new(sw - 330.0, 7.0, 154.0, 32.0, "Diplomatie");
+    if diplo_btn.contains(mx, my) {
+        game.screen = Screen::Diplomacy;
         return;
     }
 
@@ -1813,6 +1928,7 @@ fn draw(game: &GameState, mx: f32, my: f32) {
         Screen::Galaxy => draw_galaxy(game, mx, my),
         Screen::TechTree => draw_tech_tree(game, mx, my),
         Screen::Combat => draw_combat(game, mx, my),
+        Screen::Diplomacy => draw_diplomacy(game, mx, my),
     }
     if let Some(outcome) = game.outcome {
         draw_outcome_overlay(game, outcome, mx, my);
@@ -1891,6 +2007,8 @@ fn draw_galaxy(game: &GameState, mx: f32, my: f32) {
     draw_line(196.0, 9.0, 196.0, TOP_BAR_H - 9.0, 1.0, Color::new(0.35, 0.48, 0.68, 0.5));
     let tech_btn = Button::new(sw - 168.0, 8.0, 154.0, 30.0, "Technologie");
     draw_button(&tech_btn, (mx, my));
+    let diplo_btn = Button::new(sw - 330.0, 8.0, 154.0, 30.0, "Diplomatie");
+    draw_button(&diplo_btn, (mx, my));
 
     // Statistik-Gruppen: kleines Label + grosser Wert
     let (inc_c, inc_r) = game.total_income();
@@ -2453,6 +2571,106 @@ fn draw_info_panel(game: &GameState, _mx: f32, _my: f32) {
     }
 
     draw_log_panel(game, px, sh);
+}
+
+/// Layout der Diplomatie-Ansicht: (px, y) je Fraktion + Button-Rechtecke.
+fn diplomacy_layout() -> (f32, f32, f32) {
+    let sw = screen_width();
+    let pw = 620.0;
+    (sw / 2.0 - pw / 2.0, 96.0, pw)
+}
+
+fn diplomacy_row_y(i: usize) -> f32 {
+    diplomacy_layout().1 + i as f32 * 140.0
+}
+
+fn draw_diplomacy(game: &GameState, mx: f32, my: f32) {
+    let sw = screen_width();
+    let sh = screen_height();
+    draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.025, 0.04, 0.085, 0.97));
+    draw_text_shadow(30.0, 44.0, 24.0, "DIPLOMATIE", GOLD);
+    let credits_label = format!("Credits: {}", game.credits);
+    draw_text_shadow(sw - 220.0, 42.0, 15.0, &credits_label, GOLD);
+    let close = Button::new(sw - 120.0, 8.0, 100.0, 30.0, "Schliessen");
+    draw_button(&close, (mx, my));
+
+    let (px, _, pw) = diplomacy_layout();
+    for (i, f) in [Faction::Ai, Faction::Ai2].iter().enumerate() {
+        let st = &game.ai_states[i];
+        let y = diplomacy_row_y(i);
+        draw_panel(px, y, pw, 124.0);
+        // Fraktionsfarbe + Name
+        draw_rectangle(px + 16.0, y + 16.0, 10.0, 10.0, f.color());
+        draw_text_shadow(px + 34.0, y + 26.0, 16.0, f.label(), TEXT);
+        // Status
+        let pact_status = if st.pact_turns > 0 {
+            format!("Nichtangriffspakt: noch {} Runden", st.pact_turns)
+        } else {
+            "Kein Nichtangriffspakt".to_string()
+        };
+        draw_text(&pact_status, px + 18.0, y + 50.0, 12.0, TEXT_DIM);
+        let trade_status = if st.trade {
+            "Handelsabkommen: aktiv (+15% Einkommen)".to_string()
+        } else {
+            "Kein Handelsabkommen".to_string()
+        };
+        draw_text(&trade_status, px + 18.0, y + 68.0, 12.0, TEXT_DIM);
+        // Angebots-Buttons
+        let pact_btn = Button::new(px + 18.0, y + 82.0, 280.0, 30.0, "Nichtangriffspakt - 80 BC");
+        let hover = pact_btn.contains(mx, my);
+        let (bg_top, bg_bottom, border) = if hover {
+            (
+                Color::new(0.27, 0.41, 0.60, 1.0),
+                Color::new(0.18, 0.28, 0.44, 1.0),
+                GOLD,
+            )
+        } else {
+            (
+                Color::new(0.16, 0.23, 0.36, 1.0),
+                Color::new(0.10, 0.15, 0.26, 1.0),
+                PANEL_BORDER,
+            )
+        };
+        draw_button(&pact_btn, (mx, my));
+        let trade_btn = Button::new(px + 314.0, y + 82.0, 280.0, 30.0, "Handelsabkommen - 120 BC");
+        draw_button(&trade_btn, (mx, my));
+        let _ = (bg_top, bg_bottom, border);
+    }
+    draw_text(
+        "ESC oder Klick ausserhalb schliesst das Fenster",
+        px,
+        sh - 40.0,
+        11.0,
+        TEXT_DIM,
+    );
+}
+
+fn diplomacy_click(game: &mut GameState, mx: f32, my: f32) {
+    let sw = screen_width();
+    let close = Button::new(sw - 120.0, 8.0, 100.0, 30.0, "Schliessen");
+    if close.contains(mx, my) {
+        game.screen = Screen::Galaxy;
+        return;
+    }
+    let (px, _, pw) = diplomacy_layout();
+    for i in 0..2 {
+        let y = diplomacy_row_y(i);
+        if my < y || my > y + 124.0 || mx < px || mx > px + pw {
+            continue;
+        }
+        let pact_btn = Button::new(px + 18.0, y + 82.0, 280.0, 30.0, "Nichtangriffspakt - 80 BC");
+        if pact_btn.contains(mx, my) {
+            game.do_diplomacy(i, 0);
+            return;
+        }
+        let trade_btn = Button::new(px + 314.0, y + 82.0, 280.0, 30.0, "Handelsabkommen - 120 BC");
+        if trade_btn.contains(mx, my) {
+            game.do_diplomacy(i, 1);
+            return;
+        }
+    }
+    // Klick ausserhalb: schliessen
+    game.screen = Screen::Galaxy;
 }
 
 fn draw_log_panel(game: &GameState, px: f32, sh: f32) {
@@ -3209,6 +3427,8 @@ enum SaveCommand {
     CombatFinish,
     /// Bau-Warteschlange: Eintrag abbrechen.
     CancelQueue { colony: usize, index: usize },
+    /// Diplomatie: 0 = Nichtangriffspakt, 1 = Handelsabkommen.
+    Diplomacy { ai: u8, kind: u8 },
 }
 
 fn ship_kind_code(kind: ShipKind) -> u8 {
@@ -3275,6 +3495,7 @@ impl SaveCommand {
             SaveCommand::CancelQueue { colony, index } => {
                 format!("X{}:{}", colony, index)
             }
+            SaveCommand::Diplomacy { ai, kind } => format!("D{}:{}", ai, kind),
         }
     }
 
@@ -3345,6 +3566,13 @@ impl SaveCommand {
                     index: index as usize,
                 })
             }
+            'D' => {
+                let (ai, kind) = pair()?;
+                Some(SaveCommand::Diplomacy {
+                    ai: ai as u8,
+                    kind: kind as u8,
+                })
+            }
             _ => None,
         }
     }
@@ -3405,6 +3633,9 @@ fn apply_save_command(game: &mut GameState, cmd: SaveCommand) {
         SaveCommand::CombatFinish => finish_combat(game),
         SaveCommand::CancelQueue { colony, index } => {
             game.cancel_queue_item(colony, index)
+        }
+        SaveCommand::Diplomacy { ai, kind } => {
+            game.try_diplomacy(ai as usize, kind);
         }
     }
     // KI-Aktionen im Kampf laufen automatisch (wie im Hauptloop).
@@ -4215,12 +4446,54 @@ mod tests {
             },
             SaveCommand::CombatFinish,
             SaveCommand::CancelQueue { colony: 1, index: 0 },
+            SaveCommand::Diplomacy { ai: 0, kind: 1 },
         ];
         for cmd in &cmds {
             assert_eq!(&SaveCommand::decode(&cmd.encode()).unwrap(), cmd);
         }
         assert!(SaveCommand::decode("X").is_none());
         assert!(SaveCommand::decode("M1").is_none());
+    }
+
+    #[test]
+    fn diplomacy_trade_boosts_income() {
+        // Fixer Seed: GameState::new() wuerde ein zufaelliges Galaxy
+        // erzeugen, hier vergleichen wir zwei identische Spielstaende.
+        let game = GameState::new_with_seed(42);
+        let (c0, r0) = game.total_income();
+        // Handelsabkommen ohne Pakt: +15% Credits, RP unveraendert.
+        let mut traded = GameState::new_with_seed(42);
+        traded.ai_states[0].trade = true;
+        let (c1, r1) = traded.total_income();
+        assert_eq!(c1, c0 * 115 / 100);
+        assert_eq!(r1, r0);
+    }
+
+    #[test]
+    fn diplomacy_trade_cost_and_duplicate() {
+        let mut game = GameState::new();
+        game.credits = 200;
+        assert!(game.try_diplomacy(0, 1));
+        assert!(game.ai_states[0].trade);
+        assert_eq!(game.credits, 200 - TRADE_COST);
+        // Doppelter Abschluss wird abgelehnt.
+        assert!(!game.try_diplomacy(0, 1));
+    }
+
+    #[test]
+    fn diplomacy_pact_blocks_ai_attacks_on_player() {
+        let mut game = GameState::new();
+        let player_sys = game.galaxy.player_start();
+        // KI kennt das Spielersystem und haelt den Pakt ein.
+        game.ai_states[0].known[player_sys] = true;
+        game.ai_states[0].pact_turns = PACT_TURNS;
+        game.ai_turn(Faction::Ai);
+        assert!(!game.combat.active);
+        let attacking = game
+            .fleets
+            .iter()
+            .any(|f| f.owner == Faction::Ai && f.target_id == Some(player_sys));
+        assert!(!attacking, "KI greift ein geschuetztes System an");
     }
 
     #[test]
@@ -4305,3 +4578,4 @@ mod tests {
         assert!(replay_save("G4X10;123;E").is_none());
     }
 }
+
