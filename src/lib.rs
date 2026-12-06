@@ -210,6 +210,8 @@ struct GameState {
     seed: u64,
     /// Vom Spieler ausgefuehrte Befehle in chronologischer Reihenfolge.
     history: Vec<SaveCommand>,
+    /// Letzte Ereignismeldung (Text, Runde) - wird als Banner angezeigt.
+    banner: Option<(String, u32)>,
 }
 
 impl GameState {
@@ -362,6 +364,7 @@ impl GameState {
             explored,
             seed,
             history: Vec::new(),
+            banner: None,
         }
     }
 
@@ -752,6 +755,12 @@ impl GameState {
         self.trim_log();
     }
 
+    /// Ereignismeldung ins Log schreiben und zusaetzlich als Banner zeigen.
+    fn push_event(&mut self, msg: String) {
+        self.log.push(msg.clone());
+        self.banner = Some((msg, self.turn));
+    }
+
     /// Zufalls-Ereignisse: mit 40% Wahrscheinlichkeit wird pro Runde ein
     /// Ereignis gewuerfelt (Piraten, Forschung, Handel, Asteroiden). Der
     /// SpielRNG stellt die Determinismus-Anforderung fuer Replays sicher.
@@ -776,23 +785,20 @@ impl GameState {
                 let lost = 10.min(self.credits.max(0));
                 self.credits -= lost;
                 let sys = self.galaxy.systems[self.colonies[idx].system_id].name.clone();
-                self.log.push(format!(
-                    "Piraten ueberfallen {}: -{} BC",
-                    sys, lost
-                ));
+                self.push_event(format!("Piraten ueberfallen {}: -{} BC", sys, lost));
             }
             1 => {
                 self.rp += 15;
-                self.log.push("Wissenschaftlicher Durchbruch: +15 RP".to_string());
+                self.push_event("Wissenschaftlicher Durchbruch: +15 RP".to_string());
             }
             2 => {
                 self.credits += 20;
-                self.log.push("Handelskarawane: +20 BC".to_string());
+                self.push_event("Handelskarawane: +20 BC".to_string());
             }
             3 => {
                 self.credits += 10;
                 self.rp += 5;
-                self.log.push("Asteroidenabbau: +10 BC, +5 RP".to_string());
+                self.push_event("Asteroidenabbau: +10 BC, +5 RP".to_string());
             }
             _ => {
                 // Monster-Invasion (MoO2): eine zufaellige Spielerkolonie
@@ -817,8 +823,7 @@ impl GameState {
                         .iter()
                         .any(|f| f.owner == Faction::Player && f.system_id == Some(sys_id));
                 if defended {
-                    self.log
-                        .push(format!("Monster-Invasion an {} abgewehrt!", sys));
+                    self.push_event(format!("Monster-Invasion an {} abgewehrt!", sys));
                 } else {
                     self.colonies[idx].population = (self.colonies[idx].population - 2).max(1);
                     let loss = if self.colonies[idx].buildings.is_empty() {
@@ -828,7 +833,7 @@ impl GameState {
                         let destroyed = self.colonies[idx].buildings.remove(pos);
                         format!("-2 Bev., {} zerstoert", destroyed.label())
                     };
-                    self.log.push(format!(
+                    self.push_event(format!(
                         "Monster haben {} heimgesucht! ({})",
                         sys, loss
                     ));
@@ -1530,6 +1535,14 @@ fn handle_click(game: &mut GameState, mx: f32, my: f32) {
         return;
     }
 
+    // Ereignis-Banner: Klick schliesst es fruehzeitig.
+    if let Some((bx, by, bw, bh)) = event_banner_rect(game) {
+        if mx >= bx && mx <= bx + bw && my >= by && my <= by + bh {
+            game.banner = None;
+            return;
+        }
+    }
+
     match game.screen {
         Screen::TechTree => {
             tech_tree_click(game, mx, my);
@@ -2087,9 +2100,52 @@ fn draw(game: &GameState, mx: f32, my: f32) {
         Screen::Combat => draw_combat(game, mx, my),
         Screen::Diplomacy => draw_diplomacy(game, mx, my),
     }
+    draw_event_banner(game);
     if let Some(outcome) = game.outcome {
         draw_outcome_overlay(game, outcome, mx, my);
     }
+}
+
+/// True, wenn der aktuelle Ereignis-Banner bereits abgelaufen ist.
+fn banner_expired(game: &GameState) -> bool {
+    match &game.banner {
+        Some((_, t)) => game.turn.saturating_sub(*t) >= 3,
+        None => true,
+    }
+}
+
+/// Banner-Geometrie des Ereignis-Hinweises (None, falls keiner aktiv ist).
+fn event_banner_rect(game: &GameState) -> Option<(f32, f32, f32, f32)> {
+    if banner_expired(game) {
+        return None;
+    }
+    let sw = screen_width();
+    let bw = 380.0f32.min(sw - 40.0);
+    let bh = 80.0;
+    let bx = sw / 2.0 - bw / 2.0;
+    let by = TOP_BAR_H + 10.0;
+    Some((bx, by, bw, bh))
+}
+
+/// Ereignis-Banner: zeigt die letzte Zufalls-Ereignis-Meldung gut sichtbar
+/// (MoO2-Feeling) fuer zwei Runden; ein Klick schliesst sie fruehzeitig.
+fn draw_event_banner(game: &GameState) {
+    let Some((msg, _)) = &game.banner else {
+        return;
+    };
+    let Some((bx, by, bw, bh)) = event_banner_rect(game) else {
+        return;
+    };
+    draw_panel(bx, by, bw, bh);
+    draw_text_shadow(bx + 16.0, by + 10.0, 17.0, "EREIGNIS", GOLD);
+    draw_text_shadow(bx + 16.0, by + 36.0, 14.0, msg, TEXT);
+    draw_centered_text(
+        "Klicken zum Schliessen",
+        bx + bw / 2.0,
+        by + bh - 13.0,
+        10.0,
+        TEXT_DIM,
+    );
 }
 
 fn draw_outcome_overlay(game: &GameState, outcome: GameOutcome, mx: f32, my: f32) {
@@ -4232,6 +4288,22 @@ mod tests {
         }
         assert!(game.log.iter().any(|l| l.starts_with("Piraten")));
         assert!(game.credits < 100);
+    }
+
+    #[test]
+    fn event_banner_shows_last_event_and_expires() {
+        let mut game = GameState::new_with_seed(3);
+        game.push_event("Test-Ereignis".to_string());
+        // Banner ist gesetzt und in den beiden Folgerunden sichtbar.
+        assert_eq!(
+            game.banner,
+            Some(("Test-Ereignis".to_string(), game.turn))
+        );
+        assert!(!banner_expired(&game));
+        game.turn += 2;
+        assert!(!banner_expired(&game));
+        game.turn += 1;
+        assert!(banner_expired(&game));
     }
 
     #[test]
