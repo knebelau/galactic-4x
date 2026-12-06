@@ -2618,10 +2618,10 @@ fn draw_galaxy(game: &GameState, mx: f32, my: f32) {
     let end_btn = Button::new(mw - 190.0, my_ + mh - 54.0, 170.0, 40.0, "Runde beenden");
     draw_button(&end_btn, (mx, my));
 
-    // Hinweis Speichern/Laden
+    // Hinweis Speichern/Laden + Hotkeys
     #[cfg(not(target_arch = "wasm32"))]
     draw_text(
-        "Speichern/Laden: F5 / F9",
+        "Speichern/Laden: F5 / F9    Hotkeys: E Runde, T Tech, D Diplomatie, Tab Kolonie",
         14.0,
         my_ + mh - 12.0,
         11.0,
@@ -2629,7 +2629,7 @@ fn draw_galaxy(game: &GameState, mx: f32, my: f32) {
     );
     #[cfg(target_arch = "wasm32")]
     draw_text(
-        "Speichern/Laden: STRG+S / STRG+L",
+        "Speichern/Laden: STRG+S / STRG+L    Hotkeys: E Runde, T Tech, D Diplomatie, Tab Kolonie",
         14.0,
         my_ + mh - 12.0,
         11.0,
