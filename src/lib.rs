@@ -441,6 +441,27 @@ impl GameState {
     }
 
     /// Einkommen nur der Spielerkolonien (fuer Top-Bar + Rundenende).
+    /// Handelsrouten: +2 BC pro Sternbahnverbindung zu einem
+    /// eigenem System (MoO2: Infrastruktur vernetzt Oekonomie).
+    fn trade_route_income(&self, owner: Faction) -> i64 {
+        let mut income = 0;
+        for colony in self.colonies.iter().filter(|c| c.owner == owner) {
+            for (a, b) in &self.galaxy.connections {
+                let other = if *a == colony.system_id {
+                    *b
+                } else if *b == colony.system_id {
+                    *a
+                } else {
+                    continue;
+                };
+                if self.galaxy.systems[other].owner == Some(owner) {
+                    income += 2;
+                }
+            }
+        }
+        income
+    }
+
     fn total_income(&self) -> (i64, i64) {
         let mut credits = 0;
         let mut rp = 0;
@@ -448,6 +469,8 @@ impl GameState {
             credits += colony.credits_per_turn(self.tech.industrie);
             rp += colony.rp_per_turn();
         }
+        // Handelsrouten zu eigenen Systemen.
+        credits += self.trade_route_income(Faction::Player);
         // Handelsabkommen: +15% Einkommen pro aktivem Abkommen.
         let trades = self.ai_states.iter().filter(|st| st.trade).count() as i64;
         credits = credits * (100 + 15 * trades) / 100;
@@ -539,6 +562,8 @@ impl GameState {
             credits += colony.credits_per_turn(self.ai_states[idx].tech.industrie);
             rp += colony.rp_per_turn();
         }
+        // Handelsrouten zu eigenen Systemen.
+        credits += self.trade_route_income(f);
         (credits, rp)
     }
 
@@ -4472,6 +4497,7 @@ mod tests {
             .filter(|c| c.owner == Faction::Ai)
             .map(|c| (c.credits_per_turn(0), c.rp_per_turn()))
             .fold((0, 0), |(ac, ar), (c, r)| (ac + c, ar + r));
+        let expected_c = expected_c + game.trade_route_income(Faction::Ai);
         let (got_c, got_r) = game.ai_income(Faction::Ai);
         assert_eq!(got_c, expected_c);
         assert_eq!(got_r, expected_r);
@@ -4484,7 +4510,29 @@ mod tests {
             .filter(|c| c.owner == Faction::Player)
             .map(|c| c.credits_per_turn(0))
             .sum();
-        assert_eq!(player_credits, only_player);
+        assert_eq!(
+            player_credits,
+            only_player + game.trade_route_income(Faction::Player)
+        );
+    }
+
+    #[test]
+    fn trade_routes_add_income_for_connected_systems() {
+        let mut game = GameState::new_with_seed(42);
+        // Handelsrouten haengen an Verbindungen zu eigenen Systemen.
+        let base = game.trade_route_income(Faction::Player);
+        // Ein zweites Spielersystem bei einem Nachbarn der Kolonie:
+        let start = game.galaxy.player_start();
+        let neighbor = game
+            .galaxy
+            .connections
+            .iter()
+            .find(|(a, b)| *a == start || *b == start)
+            .map(|(a, b)| if *a == start { *b } else { *a })
+            .unwrap();
+        game.galaxy.systems[neighbor].owner = Some(Faction::Player);
+        let after = game.trade_route_income(Faction::Player);
+        assert!(after > base, "Handelsrouten bringen keinen Bonus");
     }
 
     #[test]
