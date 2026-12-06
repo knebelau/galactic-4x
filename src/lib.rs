@@ -140,6 +140,9 @@ pub async fn run() {
         if galaxy_idle && is_key_pressed(KeyCode::D) {
             game.screen = Screen::Diplomacy;
         }
+        if galaxy_idle && is_key_pressed(KeyCode::Tab) {
+            cycle_player_colony(&mut game);
+        }
 
         // KI handelt sofort, solange die aktuelle Schiff-Position KI ist.
         run_ai_combat(&mut game);
@@ -2090,6 +2093,28 @@ fn finish_combat(game: &mut GameState) {
 // ---------------------------------------------------------------------------
 // Zeichnen
 // ---------------------------------------------------------------------------
+
+/// Hotkey-Tab: wechselt die Auswahl der Reihe nach zu den eigenen
+/// Kolonien und oeffnet jeweils das Kolonie-Panel.
+fn cycle_player_colony(game: &mut GameState) {
+    let ids: Vec<usize> = game
+        .colonies
+        .iter()
+        .filter(|c| c.owner == Faction::Player)
+        .map(|c| c.system_id)
+        .collect();
+    if ids.is_empty() {
+        return;
+    }
+    let next = match game.selected_system {
+        Some(sel) => ids.iter().position(|s| *s == sel).map(|p| (p + 1) % ids.len()),
+        None => None,
+    };
+    let next = next.unwrap_or(0);
+    game.selected_fleet = None;
+    game.selected_system = Some(ids[next]);
+    game.colony_open = true;
+}
 
 fn draw(game: &GameState, mx: f32, my: f32) {
     clear_background(Color::new(0.02, 0.03, 0.07, 1.0));
@@ -4304,6 +4329,38 @@ mod tests {
         assert!(!banner_expired(&game));
         game.turn += 1;
         assert!(banner_expired(&game));
+    }
+
+    #[test]
+    fn cycle_player_colony_selects_own_systems() {
+        let mut game = GameState::new_with_seed(5);
+        // Zweite Spielerkolonie anlegen, damit Tab sinnvoll zyklisiert.
+        let other = game
+            .galaxy
+            .systems
+            .iter()
+            .enumerate()
+            .find(|(_, s)| {
+                s.id != game.colonies[0].system_id && !s.planets.is_empty()
+            })
+            .map(|(i, _)| i)
+            .unwrap();
+        let system = game.galaxy.systems[other].clone();
+        game.colonies.push(Colony::new(&system, Faction::Player));
+        cycle_player_colony(&mut game);
+        assert_eq!(
+            game.selected_system,
+            Some(game.colonies[0].system_id)
+        );
+        assert!(game.colony_open);
+        cycle_player_colony(&mut game);
+        assert_eq!(game.selected_system, Some(other));
+        cycle_player_colony(&mut game);
+        // Zurueck zum ersten System.
+        assert_eq!(
+            game.selected_system,
+            Some(game.colonies[0].system_id)
+        );
     }
 
     #[test]
